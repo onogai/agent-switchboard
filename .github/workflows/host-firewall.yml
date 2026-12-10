@@ -1,0 +1,29 @@
+name: Host firewall integration
+on:
+  pull_request:
+    paths:
+      - 'installer/host_*.py'
+      - 'tests/integration/host_firewall.py'
+      - '.github/workflows/host-firewall.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  firewall:
+    # Never schedule public PR code on the private home runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SWITCHBOARD_TEST_HOST_FIREWALL_DOCKER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Enable Linux bridge filtering on the disposable runner
+        run: |
+          sudo modprobe br_netfilter
+          sudo sysctl -w net.bridge.bridge-nf-call-iptables=1
+          docker version
+          test -z "$(docker ps -aq)"
+      - name: Directional firewall integration
+        run: python3 tests/integration/host_firewall.py
