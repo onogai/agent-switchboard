@@ -45,6 +45,10 @@ class HostAdmission:
             return await asyncio.to_thread(host_deployments.begin, self.connect,
                                            source_id, operation_id, candidate_version)
 
+    async def close(self, source_id):
+        async with self._lock(source_id):
+            return await asyncio.to_thread(host_deployments.close_gate, self.connect, source_id)
+
     async def drain(self, source_id, *, timeout=30, cancel_timeout=5):
         async with self._lock(source_id):
             state = await asyncio.to_thread(host_deployments.get, self.connect, source_id)

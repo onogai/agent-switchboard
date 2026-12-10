@@ -1,0 +1,213 @@
+"""Executor tests use a deterministic backend and a real Registry/journal."""
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from gateway import host_deployments as hd
+from gateway.host_executor import HostExecutor
+from gateway.host_operations import OperationStore
+from gateway.registry import Registry
+
+
+class Interrupted(BaseException):
+    pass
+
+
+def descriptor(required=False):
+    return {"name": "status", "description": "Status",
+            "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
+                            "required": ["id"] if required else []},
+            "annotations": {"readOnlyHint": True, "destructiveHint": False,
+                            "openWorldHint": False}}
+
+
+class Backend:
+    def __init__(self):
+        self.versions = {}
+        self.rows = {}
+        self.actions = []
+        self.active = True
+        self.fail_prepare = False
+
+    async def status(self):
+        return {"runtime": {"phase": "active" if self.active else "passive", "enabled": self.active},
+                "busy": False, "installations": list(self.rows.values())}
+
+    def update_process(self, row):
+        running = self.active and row["installed"] and row["enabled"]
+        row["process"] = {"status": "running" if running else "stopped",
+                          "generation": row["generation"], "version": row["version"], "pid": 42}
+
+    async def request(self, path, body, **kwargs):
+        self.actions.append((path, dict(body)))
+        if path == "/prepare":
+            if self.fail_prepare:
+                raise RuntimeError("dependency build failed")
+            key = body["recipe"]["id"], body["version"]
+            self.versions[key] = body["port"]
+            return {"id": key[0], "version": key[1], "port": body["port"]}
+        if path == "/runtime":
+            self.active = body["enabled"]
+            for row in self.rows.values():
+                self.update_process(row)
+            return {}
+        target = body["id"]
+        if path == "/select":
+            prior = self.rows.get(target)
+            version = body["version"]
+            row = {"id": target, "version": version, "generation": version,
+                   "installed": True, "enabled": prior["enabled"] if prior else True,
+                   "port": self.versions[target, version]}
+            self.rows[target] = row
+            self.update_process(row)
+        elif path == "/lifecycle":
+            row = self.rows[target]
+            row["enabled"] = body["action"] != "stop"
+            self.update_process(row)
+        elif path == "/retire":
+            self.rows[target]["installed"] = False
+            self.update_process(self.rows[target])
+        elif path == "/discard":
+            self.versions.pop((target, body["version"]), None)
+        else:
+            raise AssertionError(path)
+        return {}
+
+
+class Executor(HostExecutor):
+    async def _probe(self, source):
+        return
+
+    async def _catalog(self, target):
+        row = self.backend.rows[target]
+        return hd.source_config(self.connect, target), [descriptor(row["version"] == self.incompatible)], None
+
+    incompatible = None
+
+
+class ExecutorTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.r = Registry.provision(Path(tmp.name)/"gateway.sqlite3", private_unattended=False)
+        self.store = OperationStore(Path(tmp.name)/"host.sqlite3")
+        self.store.provision()
+        self.store.set_runtime(True)
+        self.store.put_recipe("example", {"commit": "a"*40, "command": ["server"]})
+        self.backend = Backend()
+        self.e = Executor(self.r, self.store, self.backend, readiness=.5, reconcile=1, drain=.01)
+
+    def approved(self, action):
+        op = self.store.prepare(action, "example", None if action == "uninstall" else "example")
+        self.store.decide(op["id"], op["digest"], approve=True, actor="local-operator")
+        return self.store.claim()
+
+    async def initial(self):
+        op = self.approved("install")
+        await self.e.execute(op)
+        self.assertEqual(self.store.get(op["id"])["status"], "succeeded")
+        self.r.set_tool("example/status", {"review": True, "grants": ["interactive"]})
+        return op
+
+    def state(self):
+        return hd.get(self.r._connect, "example")
+
+    def granted(self):
+        return self.r.public_tool("example_status", "interactive") is not None
+
+    async def test_preparation_failure_leaves_old_live(self):
+        old = await self.initial()
+        self.backend.fail_prepare = True
+        op = self.approved("update")
+        await self.e.execute(op)
+        self.assertEqual(self.store.get(op["id"])["status"], "failed")
+        self.assertEqual(self.state()["committed_version"], old["id"])
+        self.assertTrue(self.granted())
+        self.assertEqual(self.backend.rows["example"]["version"], old["id"])
+
+    async def test_rollback_before_atomic_commit(self):
+        old = await self.initial()
+        op = self.approved("update")
+        self.e.incompatible = op["id"]
+        original = hd.commit_candidate
+        def fail(db, source_id, deployment):
+            if deployment["operation_id"] == op["id"]:
+                raise RuntimeError("failure before COMMIT")
+            return original(db, source_id, deployment)
+        with patch.object(hd, "commit_candidate", side_effect=fail):
+            await self.e.execute(op)
+        self.assertEqual(self.store.get(op["id"])["status"], "failed")
+        self.assertEqual(self.state()["committed_version"], old["id"])
+        self.assertEqual(self.backend.rows["example"]["version"], old["id"])
+        self.assertTrue(self.granted())
+        self.assertFalse(self.state()["gate_closed"])
+
+    async def test_crash_after_commit_recovers_candidate(self):
+        await self.initial()
+        op = self.approved("update")
+        self.e.incompatible = op["id"]
+        with patch.object(hd, "open_committed", side_effect=Interrupted):
+            with self.assertRaises(Interrupted):
+                await self.e.execute(op)
+        self.assertEqual(self.store.running()["id"], op["id"])
+        self.assertEqual(self.state()["committed_version"], op["id"])
+        self.assertTrue(self.state()["gate_closed"])
+        self.assertFalse(self.granted())
+        count = len([x for x in self.backend.actions if x[0] == "/prepare"])
+        await self.e.recover_running()
+        self.assertEqual(self.store.get(op["id"])["status"], "succeeded")
+        self.assertFalse(self.state()["gate_closed"])
+        self.assertEqual(self.backend.rows["example"]["version"], op["id"])
+        self.assertFalse(self.granted())  # Legitimate contract review remains.
+        self.assertEqual(count, len([x for x in self.backend.actions if x[0] == "/prepare"]))
+
+    async def test_crash_before_commit_restores_predecessor(self):
+        old = await self.initial()
+        op = self.approved("update")
+        self.e.incompatible = op["id"]
+        with patch.object(hd, "commit_candidate", side_effect=Interrupted):
+            with self.assertRaises(Interrupted):
+                await self.e.execute(op)
+        self.assertEqual(self.store.running()["id"], op["id"])
+        self.assertTrue(self.state()["gate_closed"])
+        self.assertEqual(self.state()["committed_version"], old["id"])
+        await self.e.recover_running()
+        self.assertEqual(self.store.get(op["id"])["status"], "failed")
+        self.assertEqual(self.backend.rows["example"]["version"], old["id"])
+        self.assertTrue(self.granted())
+
+    async def test_deferred_candidate_and_activation(self):
+        old = await self.initial()
+        self.store.set_enabled("example", False)
+        await self.backend.request("/lifecycle", {"id": "example", "action": "stop"})
+        op = self.approved("update")
+        await self.e.execute(op)
+        self.assertEqual(self.store.get(op["id"])["status"], "deferred")
+        self.assertEqual(self.backend.rows["example"]["version"], old["id"])
+        self.assertIn(("example", old["id"]), self.backend.versions)
+        resumed = self.store.claim_deferred("example")
+        await self.e.execute(resumed)
+        self.assertEqual(self.store.get(op["id"])["status"], "succeeded")
+        self.assertEqual(self.state()["committed_version"], op["id"])
+        self.assertTrue(self.granted())
+
+    async def test_uninstall_reinstall_preserves_registry_and_intent(self):
+        await self.initial()
+        self.r.set_source("example", enabled=False)
+        remove = self.approved("uninstall")
+        await self.e.execute(remove)
+        self.assertEqual(self.store.get(remove["id"])["status"], "succeeded")
+        self.assertIsNone(self.state()["committed_version"])
+        self.assertTrue(self.state()["gate_closed"])
+        reinstall = self.approved("install")
+        await self.e.execute(reinstall)
+        self.assertEqual(self.store.get(reinstall["id"])["status"], "succeeded")
+        self.assertFalse(self.granted())
+        self.r.set_source("example", enabled=True)
+        self.assertTrue(self.granted())
+
+
+if __name__ == "__main__":
+    unittest.main()

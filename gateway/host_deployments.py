@@ -175,3 +175,16 @@ def commit_removal(connect, source_id, deployment):
 def all_deployments(connect):
     with closing(connect()) as db:
         return [dict(row) for row in db.execute("SELECT * FROM host_deployments ORDER BY source_id")]
+
+
+def close_gate(connect, source_id):
+    """Fence ordinary discovery and admissions before lifecycle/recovery work."""
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = owned(db, source_id)
+        if row is None:
+            raise RegistryError("Unknown owned Host source")
+        if not row["gate_closed"]:
+            db.execute("UPDATE host_deployments SET gate_closed=1 WHERE source_id=?", (source_id,))
+            db.execute("UPDATE sources SET revision=revision+1,refresh_requested=0 WHERE id=?", (source_id,))
+        return dict(owned(db, source_id))
