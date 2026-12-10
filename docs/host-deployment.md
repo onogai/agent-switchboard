@@ -10,14 +10,13 @@ before accepting its security boundary.
   Run the Installer inside the Linux VM when using Lima; a remote Docker
   socket on macOS cannot enforce the daemon host's firewall.
 - A non-root operator with Docker access and noninteractive host firewall
-  privileges (`sudo -n` for iptables and nftables). Enable kernel modules
-  `br_netfilter` and `nf_conntrack_bridge` and
+  privileges (`sudo -n` for iptables). Enable kernel module
+  `br_netfilter` and
   `net.bridge.bridge-nf-call-iptables=1`. The Installer checks prerequisites
   and never changes global firewall/sysctl defaults.
-- Docker iptables backend with DOCKER-USER as the first FORWARD rule, plus
-  nftables bridge-family support. This combination is intentional: real
-  testing showed same-bridge traffic can bypass DOCKER-USER despite the
-  global bridge-netfilter sysctl.
+- Docker iptables backend with DOCKER-USER as the first FORWARD rule.
+  Same-bridge forwarding must traverse the enforced rules; this must be
+  demonstrated by actual traffic tests, not inferred from sysctls.
 - Reserved IPv4 subnet 172.31.240.0/28, bridge `sb-mcp-host` and network
   `switchboard-mcp-host`. If this overlaps an existing route/network,
   provisioning fails closed. IPv6 is disabled for this network/container.
@@ -102,8 +101,7 @@ acceptance; do not infer them from the Compose restart policy.
 ## Firewall ownership
 
 Installer owns `SB-MCP-HOST-FWD` in DOCKER-USER,
-`SB-MCP-HOST-IN` in INPUT, and `table bridge sb_mcp_host` with
-its explicit forwarding hook. The fixed Host IP is 172.31.240.2;
+`SB-MCP-HOST-IN` in INPUT. The fixed Host IP is 172.31.240.2;
 trusted peer IPs are .3 and .4. Only peer-initiated TCP management (8099)
 and reserved MCP ports (8100–8999) and corresponding established replies
 are permitted on the bridge. Host-initiated private/host/published/DNAT
@@ -113,7 +111,6 @@ chains or modifying global firewall policies.
 
 Rule ordering, exact owned rules, topology, rootful Docker, disabled
 live-restore, container settings and pinned image must verify before start.
-The same-bridge nftables filter is independent of routed iptables enforcement.
 If enforcement cannot be verified, Host stays stopped. `host status` and
 `doctor` stop an owned running Host whose enforcement fails verification.
 This is not a continuous defense against a trusted root operator changing

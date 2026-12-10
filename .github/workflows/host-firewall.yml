@@ -22,8 +22,6 @@ jobs:
       - name: Enable Linux bridge filtering on the disposable runner
         run: |
           sudo modprobe br_netfilter
-          sudo modprobe nf_conntrack_bridge
-          sudo nft --version
           sudo sysctl -w net.bridge.bridge-nf-call-iptables=1
           docker version
           test -z "$(docker ps -aq)"
