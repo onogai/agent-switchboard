@@ -3,8 +3,10 @@ import asyncio
 from functools import partial
 
 from starlette.routing import Route
+from httpx import HTTPError
 
 from gateway.host_management import HostManagement
+from gateway.host_backend import HostError
 from gateway.registry import RegistryError
 from . import auth, http
 
@@ -32,6 +34,26 @@ async def recipe_delete(request):
 
 async def installed(request):
     return http.response({"installations": await asyncio.to_thread(service(request).installed)})
+
+
+async def runtime_status(request):
+    return http.response(await service(request).runtime_status())
+
+
+async def lifecycle(request):
+    body = await http.body(request)
+    if set(body) - {"action", "target"} or "action" not in body:
+        raise ValueError("Expected lifecycle action and optional target")
+    return http.response(await asyncio.to_thread(service(request).request_lifecycle, **body), 202)
+
+
+async def inspect_installation(request):
+    return http.response(await asyncio.to_thread(service(request).inspect_installation,
+                                                 request.path_params["target"]))
+
+
+async def logs(request):
+    return http.response(await service(request).logs(request.path_params["target"]))
 
 
 async def operations(request):
@@ -73,14 +95,18 @@ def routes(base, protected):
                 return http.response({"error": str(exc)}, 409)
             except (ValueError, RegistryError) as exc:
                 return http.response({"error": str(exc)}, 400)
-            except FileNotFoundError:
-                return http.response({"error": "Host operation journal unavailable"}, 503)
+            except (FileNotFoundError, HostError, OSError, TimeoutError, HTTPError):
+                return http.response({"error": "Host runtime or operation journal unavailable"}, 503)
         return protected(wrapped)
     return [
         Route(base + "/recipes", guard(recipes)),
         Route(base + "/recipes/{recipe_id}", guard(recipe_set), methods=["PUT"]),
         Route(base + "/recipes/{recipe_id}", guard(recipe_delete), methods=["DELETE"]),
         Route(base + "/installed", guard(installed)),
+        Route(base + "/installed/{target}", guard(inspect_installation)),
+        Route(base + "/installed/{target}/logs", guard(logs)),
+        Route(base + "/runtime", guard(runtime_status)),
+        Route(base + "/lifecycle", guard(lifecycle), methods=["POST"]),
         Route(base + "/operations", guard(operations)),
         Route(base + "/operations", guard(create_request), methods=["POST"]),
         Route(base + "/operations/{operation_id}", guard(operation)),

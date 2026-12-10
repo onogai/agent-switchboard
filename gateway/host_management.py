@@ -4,7 +4,10 @@ Manager, control MCP and the local CLI share this service. Only the Gateway
 worker executes approved operations. Human decision entry points must
 authenticate independently before calling decide_human().
 """
+import asyncio
 from pathlib import PurePosixPath
+
+from .host_backend import HostBackend, HostError
 
 from . import host_deployments as hd, host_recipe_plan as recipes
 from .host_operations import OperationStore, OperationError
@@ -81,6 +84,63 @@ class HostManagement:
 
     def installed(self):
         deployments = {r["source_id"]: r for r in hd.list_deployments(self.registry._connect)}
-        return [{"installation": r, "deployment": deployments.get(r["id"])}
-                for r in self.store.list_installations() if r["installed"] or
-                (r["id"] in deployments and deployments[r["id"]]["committed_operation"] is not None)]
+        result = []
+        for record in self.store.list_installations():
+            state = deployments.get(record["id"])
+            if not record["installed"] and (state is None or state["committed_operation"] is None):
+                continue
+            source = hd.owned_source_config(self.registry._connect, record["id"]) if state else {}
+            recipe = None
+            if state and state["committed_version"] is not None:
+                recipe = self.store.get_operation(state["committed_operation"])["snapshot"]["recipe"]
+            result.append({"installation": record, "deployment": state,
+                           "commit": recipe["commit"] if recipe else None,
+                           "endpoint": source.get("url"),
+                           "source_status": source.get("status"),
+                           "last_discovery": source.get("catalog_checked_at")})
+        return result
+
+    def inspect_installation(self, target):
+        recipes.validate_installation_id(target)
+        row = next((r for r in self.installed() if r["installation"]["id"] == target), None)
+        if row is None:
+            raise OperationError("Unknown Host installation")
+        return row
+
+    def request_lifecycle(self, action, target=None):
+        return self.store.queue_lifecycle(action, target)
+
+    async def runtime_status(self):
+        # The journal owns intent. A failed HTTP request does not prove that the
+        # container is stopped. Physical intent/observation comes from Installer.
+        desired, requests = await asyncio.gather(
+            asyncio.to_thread(self.store.runtime_activation_requested),
+            asyncio.to_thread(self.store.lifecycle_requests))
+        observed = {"phase": "unavailable", "processes": []}
+        try:
+            async with asyncio.timeout(3):
+                status = await HostBackend().status()
+            phase = status["runtime"].get("phase")
+            if phase not in ("active", "passive", "activating", "disabling"):
+                raise HostError("Invalid runtime phase")
+            processes = []
+            for row in status["installations"]:
+                process = row.get("process")
+                if not isinstance(row.get("id"), str) or not isinstance(process, dict):
+                    continue
+                process_status = process.get("status")
+                if process_status not in ("running", "stopped", "exited", "failed", "transitioning", "unknown"):
+                    process_status = "unknown"
+                processes.append({"id": row["id"], "status": process_status,
+                                  "pid": process.get("pid") if type(process.get("pid")) is int else None})
+            observed = {"phase": phase, "busy": status["busy"], "processes": processes}
+        except Exception:
+            pass  # Unreachable is unknown, never confirmed passive.
+        return {"activation_requested": desired, "observed": observed, "requests": requests}
+
+    async def logs(self, target):
+        await asyncio.to_thread(self.inspect_installation, target)
+        result = await HostBackend().request("/logs/" + target)
+        if not isinstance(result.get("logs"), str):
+            raise HostError("Invalid Host log response")
+        return {"logs": result["logs"][-65536:]}

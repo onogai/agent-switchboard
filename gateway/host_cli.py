@@ -4,10 +4,13 @@ No network listener, no separate Host installation path. Human decisions
 require the exact digest from a separately inspected immutable plan.
 """
 import argparse
+import asyncio
 import json
 import sys
 
 from .host_management import HostManagement
+from .host_backend import HostError
+from httpx import HTTPError
 from .registry import Registry, RegistryError
 
 
@@ -17,6 +20,13 @@ def main(argv=None):
     commands.add_parser("recipes")
     commands.add_parser("installed")
     commands.add_parser("operations")
+    commands.add_parser("runtime-status")
+    lifecycle = commands.add_parser("lifecycle")
+    lifecycle.add_argument("transition", choices=["enable", "disable", "start", "stop", "restart"])
+    lifecycle.add_argument("target", nargs="?")
+    for action in ("logs", "inspect-installation"):
+        command = commands.add_parser(action)
+        command.add_argument("target")
     put = commands.add_parser("recipe-put")
     put.add_argument("recipe_id")
     delete = commands.add_parser("recipe-delete")
@@ -48,6 +58,14 @@ def main(argv=None):
         elif args.action in ("approve", "reject"):
             result = service.decide_human(args.operation_id, args.digest,
                                           approve=args.action == "approve", actor="local-operator")
+        elif args.action == "runtime-status":
+            result = asyncio.run(service.runtime_status())
+        elif args.action == "lifecycle":
+            result = service.request_lifecycle(args.transition, args.target)
+        elif args.action == "logs":
+            result = asyncio.run(service.logs(args.target))
+        elif args.action == "inspect-installation":
+            result = service.inspect_installation(args.target)
         elif args.action == "recipes":
             result = service.list_recipes()
         elif args.action == "operations":
@@ -56,7 +74,7 @@ def main(argv=None):
             result = service.installed()
         print(json.dumps(result, indent=2))
         return 0
-    except (ValueError, RegistryError, OSError) as exc:
+    except (ValueError, RegistryError, OSError, HostError, HTTPError, TimeoutError) as exc:
         print(f"Host management: {exc}", file=sys.stderr)
         return 1
 

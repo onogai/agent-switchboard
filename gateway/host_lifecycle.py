@@ -65,23 +65,47 @@ class HostLifecycle:
         status = await self.backend.status()
         already_active = (await executor._runtime_activation_requested()
                           and status["runtime"].get("phase") == "active")
+        failures = []
         if not already_active:
-            # First select only the authoritative versions while the runtime is
-            # passive. A previous unverified candidate must not start on enable.
-            await self._disable()
+            # First select only authoritative versions while passive. Do not
+            # cancel approved operations merely to reconcile an enable request.
+            targets = [row["source_id"] for row in states]
+            if await self._close_and_drain(targets):
+                raise HostError("Cannot enable before hosted calls have drained")
+            if status["runtime"].get("phase") != "passive" or status["busy"]:
+                await self.backend.request("/runtime", {"enabled": False})
+                await self._wait_runtime("passive")
             for state in states:
-                if state["committed_version"] is not None or state["operation_id"] is not None:
-                    await executor._restore_authoritative_version(state["source_id"], state)
+                if state["committed_version"] is None and state["operation_id"] is None:
+                    continue
+                target = state["source_id"]
+                try:
+                    await executor._restore_authoritative_version(target, state)
+                except Exception:
+                    # Isolate a failed selection (e.g. known migration) before
+                    # global enable can launch any process.
+                    _, row = await executor._runtime_installation(target)
+                    if row is not None and row.get("installed") and row.get("enabled"):
+                        await self.backend.request("/lifecycle", {"id": target, "action": "stop"})
+                        _, row = await executor._runtime_installation(target)
+                        if row is None or row.get("enabled") is not False:
+                            raise HostError("Cannot safely isolate " + target)
+                    failures.append(target)
+            if await asyncio.to_thread(self.store.disable_pending):
+                raise HostError("Enable superseded by queued disable")
             await asyncio.to_thread(self.store.set_runtime_intent, True)
             await self.backend.request("/runtime", {"enabled": True})
             await self._wait_runtime("active")
-        failures = []
         # Verify each eligible installation independently. One failed probe
         # leaves that source gated, not other hosted or native MCPs.
         for installation in await asyncio.to_thread(self.store.list_installations):
             if not installation["installed"] or not installation["enabled"]:
                 continue
             target = installation["id"]
+            if target in failures:
+                continue
+            if await asyncio.to_thread(self.store.disable_pending):
+                raise HostError("Enable superseded by queued disable")
             state = await asyncio.to_thread(hd.get_deployment, executor.connect, target)
             if already_active and not state["gate_closed"]:
                 continue

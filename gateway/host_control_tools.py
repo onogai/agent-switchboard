@@ -41,9 +41,28 @@ def register_host_tools(server, registry):
         """
         return await asyncio.to_thread(service.create_request, action, target, recipe_id)
 
-    for fn in (host_recipes, host_installed, host_operations, host_operation):
+    async def host_runtime_status() -> dict:
+        """Read trusted activation intent and actual Host management/process observation."""
+        return await service.runtime_status()
+
+    async def host_inspect_installation(target: str) -> dict:
+        """Inspect the installed version, Git commit, Registry gate and last discovery."""
+        return await asyncio.to_thread(service.inspect_installation, target)
+
+    async def host_logs(target: str) -> dict:
+        """Read bounded plain-text logs of an owned MCP Host installation."""
+        return await service.logs(target)
+
+    async def host_lifecycle(action: str, target: str | None = None) -> dict:
+        """Queue enable/disable (global) or start/stop/restart (targeted) runtime action.
+        Never starts or stops the Docker container. Returns a durable request, not completion.
+        """
+        return await asyncio.to_thread(service.request_lifecycle, action, target)
+
+    for fn in (host_recipes, host_installed, host_operations, host_operation,
+               host_runtime_status, host_inspect_installation, host_logs):
         server.tool(fn, annotations=ToolAnnotations(read_only_hint=True,
                     destructive_hint=False, open_world_hint=False))
-    for fn in (host_recipe_put, host_recipe_delete, host_request):
+    for fn in (host_recipe_put, host_recipe_delete, host_request, host_lifecycle):
         server.tool(fn, annotations=ToolAnnotations(read_only_hint=False,
-                    destructive_hint=fn is host_recipe_delete, open_world_hint=False))
+                    destructive_hint=fn in (host_recipe_delete, host_lifecycle), open_world_hint=False))

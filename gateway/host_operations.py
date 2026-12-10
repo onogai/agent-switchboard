@@ -205,6 +205,10 @@ class OperationStore:
             db.execute("UPDATE lifecycle_requests SET status='running' WHERE id=?", (row["id"],))
             return {**dict(row), "status": "running"}
 
+    def disable_pending(self):
+        with closing(self.connect()) as db:
+            return db.execute("SELECT 1 FROM lifecycle_requests WHERE action='disable' AND status='queued'").fetchone() is not None
+
     def interrupted_lifecycle(self):
         with closing(self.connect()) as db:
             row = db.execute("SELECT * FROM lifecycle_requests WHERE status='running'").fetchone()
