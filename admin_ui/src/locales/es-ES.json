@@ -486,5 +486,19 @@
   "Enable Manager PIN to approve or reject installation requests remotely. The local CLI remains available.": "Active el PIN de Manager para aprobar o rechazar solicitudes de forma remota. La CLI local sigue disponible.",
   "Preparation creates an immutable request. No third-party code runs before human approval.": "La preparación crea una solicitud inmutable. El código externo no se ejecuta antes de la aprobación humana.",
   "Review the exact commit, commands, environment and warnings. Approval authorizes this snapshot only.": "Revise el commit exacto, comandos, entorno y advertencias. La aprobación autoriza solo esta instantánea.",
-  "Paste recipe JSON to import it, or copy the editor contents to export it. Use public repositories and no private credentials.": "Pegue el JSON de la receta para importarlo o copie el contenido del editor para exportarlo. Use repositorios públicos sin credenciales privadas."
+  "Paste recipe JSON to import it, or copy the editor contents to export it. Use public repositories and no private credentials.": "Pegue el JSON de la receta para importarlo o copie el contenido del editor para exportarlo. Use repositorios públicos sin credenciales privadas.",
+  "Runtime": "Entorno de ejecución",
+  "Activation requested": "Activación solicitada",
+  "Deactivation requested": "Desactivación solicitada",
+  "Enable runtime": "Activar entorno",
+  "Disable runtime": "Desactivar entorno",
+  "Host unavailable. Check container status with the local host CLI. Unreachable does not mean stopped.": "Host no disponible. Compruebe el contenedor con la CLI local. No accesible no significa detenido.",
+  "Backend work in progress.": "Operación en curso en el backend.",
+  "Start": "Iniciar",
+  "Stop": "Detener",
+  "Restart": "Reiniciar",
+  "Inspect": "Inspeccionar",
+  "Logs": "Registros",
+  "Confirm lifecycle request": "Confirmar solicitud de ciclo de vida",
+  "The Gateway worker executes this request. It does not change the Docker container lifecycle.": "El worker de Gateway ejecuta esta solicitud. No cambia el ciclo de vida del contenedor Docker."
 }

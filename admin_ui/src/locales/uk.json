@@ -500,5 +500,19 @@
   "Enable Manager PIN to approve or reject installation requests remotely. The local CLI remains available.": "Увімкніть PIN Manager для віддаленого погодження або відхилення. Локальний CLI залишається доступним.",
   "Preparation creates an immutable request. No third-party code runs before human approval.": "Підготовка створює незмінний запит. Сторонній код не запускається до погодження людиною.",
   "Review the exact commit, commands, environment and warnings. Approval authorizes this snapshot only.": "Перевірте точний commit, команди, середовище та попередження. Погодження стосується лише цього snapshot.",
-  "Paste recipe JSON to import it, or copy the editor contents to export it. Use public repositories and no private credentials.": "Вставте JSON рецепта для імпорту або скопіюйте вміст редактора для експорту. Використовуйте публічні репозиторії без приватних credentials."
+  "Paste recipe JSON to import it, or copy the editor contents to export it. Use public repositories and no private credentials.": "Вставте JSON рецепта для імпорту або скопіюйте вміст редактора для експорту. Використовуйте публічні репозиторії без приватних credentials.",
+  "Runtime": "Runtime",
+  "Activation requested": "Активацію запитано",
+  "Deactivation requested": "Деактивацію запитано",
+  "Enable runtime": "Активувати runtime",
+  "Disable runtime": "Деактивувати runtime",
+  "Host unavailable. Check container status with the local host CLI. Unreachable does not mean stopped.": "Host недоступний. Перевірте контейнер локальним CLI. Недоступність не означає зупинку.",
+  "Backend work in progress.": "Backend виконує операцію.",
+  "Start": "Запустити",
+  "Stop": "Зупинити",
+  "Restart": "Перезапустити",
+  "Inspect": "Переглянути",
+  "Logs": "Логи",
+  "Confirm lifecycle request": "Підтвердити lifecycle request",
+  "The Gateway worker executes this request. It does not change the Docker container lifecycle.": "Запит виконує Gateway worker. Він не змінює lifecycle Docker-контейнера."
 }

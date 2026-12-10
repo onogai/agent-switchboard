@@ -6,6 +6,7 @@ import {
 } from '@mui/material'
 import { adminApi, type HostOperation } from './adminApi'
 import { HostRecipesPanel } from './HostRecipesPanel'
+import { HostInstalledPanel } from './HostInstalledPanel'
 
 export function HostPage({ pinRequired }: { pinRequired: boolean }) {
   const client = useQueryClient()
@@ -39,19 +40,9 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
     {error && <Alert severity="error">{error.message}</Alert>}
     {!pinRequired && <Alert severity="warning">Enable Manager PIN to approve or reject installation requests remotely. The local CLI remains available.</Alert>}
     {tab === 'recipes' ? <HostRecipesPanel recipes={recipes.data?.recipes || {}} /> : <>
-      <Card><CardContent>
-        <Typography variant="h6">Installed MCPs</Typography>
-        {(installed.data?.installations || []).filter(row => row.installation.installed).map(({ installation, deployment }) =>
-          <Stack key={installation.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ py: 1 }}>
-            <Typography fontWeight={600}>{installation.id}</Typography>
-            <Chip size="small" label={installation.enabled ? 'Enabled intent' : 'Disabled intent'} />
-            <Chip size="small" label={deployment?.gate_closed ? 'Deployment gated' : 'Gate open'} />
-            <Typography variant="body2" sx={{ overflowWrap: 'anywhere', flex: 1 }}>{deployment?.committed_version || ''}</Typography>
-            <Button onClick={() => { setTarget(installation.id); setAction('update') }}>Update</Button>
-            <Button color="error" onClick={() => { setTarget(installation.id); setAction('uninstall') }}>Uninstall</Button>
-          </Stack>)}
-        {!installed.data?.installations.some(row => row.installation.installed) && <Typography color="text.secondary">No installed MCPs.</Typography>}
-      </CardContent></Card>
+      <HostInstalledPanel rows={installed.data?.installations || []} onOperation={(nextAction, id) => {
+        setTarget(id); setAction(nextAction)
+      }} />
       <Card><CardContent>
         <Stack spacing={2} component="form" onSubmit={event => { event.preventDefault(); prepare.mutate() }}>
           <Typography variant="h6">Prepare operation request</Typography>

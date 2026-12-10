@@ -52,6 +52,10 @@ class ControlMCPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("pending", result.structured_content["status"])
         self.assertIsNone(store.claim_approved_request())
         self.assertIsNone(self.registry.public_tool("switchboard_host_request", "unattended"))
+        lifecycle = await self.activate("host_lifecycle")
+        result = await lifecycle.run({"action": "disable"})
+        self.assertEqual("queued", result.structured_content["status"])
+        self.assertEqual("disable", store.claim_lifecycle()["action"])
 
     async def test_control_tools_start_in_review_without_grants(self):
         items = [t for t in self.registry.tools() if t["source_id"] == "switchboard"]

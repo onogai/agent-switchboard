@@ -90,6 +90,21 @@ class HostApprovalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("pending", self.store.get_operation(op["id"])["status"])
         self.assertEqual(401, (await self.decision(op, headers)).status_code)
 
+    async def test_lifecycle_and_unreachable_status(self):
+        headers = await self.csrf()
+        with patch("gateway.host_management.HostBackend.status", side_effect=OSError("unreachable")):
+            status = await self.client.get("/admin/api/host/runtime")
+        self.assertEqual(200, status.status_code)
+        self.assertEqual("unavailable", status.json()["observed"]["phase"])
+        self.assertTrue(status.json()["activation_requested"])
+        self.assertEqual(400, (await self.client.post("/admin/api/host/lifecycle",
+                                                     json={"action": "disable"})).status_code)
+        queued = await self.client.post("/admin/api/host/lifecycle", json={"action": "disable"}, headers=headers)
+        self.assertEqual(202, queued.status_code, queued.text)
+        self.assertEqual("queued", queued.json()["status"])
+        self.assertTrue(self.store.runtime_activation_requested())
+        self.assertEqual(queued.json()["id"], self.store.claim_lifecycle()["id"])
+
     async def test_invalid_recipe_returns_400(self):
         headers = await self.csrf()
         for recipe in ({**RECIPE, "recipe": []}, {**RECIPE, "env": {"CUSTOM": "${UNKNOWN}"}}):
