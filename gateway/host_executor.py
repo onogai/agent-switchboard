@@ -301,4 +301,11 @@ class HostExecutor:
             await self.run()
         except Exception:
             log.exception("MCP Host operation worker stopped; inspect trusted operation journal")
+            # Never keep Host sources admitted if their sole operation authority
+            # failed. This affects no unrelated source and starts no processes.
+            try:
+                for state in await asyncio.to_thread(hd.all_deployments, self.connect):
+                    await self.admission.close(state["source_id"])
+            except Exception:
+                log.exception("Could not close owned Host deployment gates")
 

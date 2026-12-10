@@ -51,15 +51,29 @@ class PersistentStateTests(unittest.TestCase):
         self.assertFalse(store.runtime_enabled())
         self.assertEqual(0o600, store.path.stat().st_mode & 0o777)
         store.path.unlink()
+        with closing(registry._connect()) as db, db:
+            db.execute("DROP TABLE host_deployments")
         self.assertTrue(provision.check_upgrade())
         provision.upgrade()
         self.assertFalse(provision.check_upgrade())
+        self.assertFalse(store.runtime_enabled())
         reserve(registry._connect, "example", "/mcp")
         store.path.unlink()
         with self.assertRaises(ValueError):
             provision.check_upgrade()
         with self.assertRaises(ValueError):
             provision.upgrade()
+        self.assertFalse(store.path.exists())
+
+    def test_missing_current_host_journal_never_reseeded_even_without_installations(self):
+        from gateway.host_operations import OperationStore
+        provision.initialize()
+        store = OperationStore.for_registry(Registry())
+        store.put_recipe("example", {"command": ["server"]})
+        store.path.unlink()
+        for action in (provision.check_upgrade, provision.upgrade):
+            with self.assertRaises(ValueError):
+                action()
         self.assertFalse(store.path.exists())
 
     def test_optional_initial_pin(self):

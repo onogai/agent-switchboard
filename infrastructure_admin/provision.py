@@ -8,7 +8,6 @@ from pathlib import Path
 from gateway.master_key import MasterKeyError, resolve_key
 from gateway.registry import Registry, RegistryError
 from gateway.host_operations import OperationStore
-from gateway.host_deployments import all_deployments
 from . import auth
 
 
@@ -38,7 +37,7 @@ def check_upgrade():
     if store.path.exists() or store.path.is_symlink():
         store.validate()
         return required
-    if not required and all_deployments(registry._connect):
+    if not required:
         raise ValueError("Host operation journal is missing; inspect retained state")
     return True
 
@@ -47,13 +46,17 @@ def upgrade():
     validate_secrets()
     auth.validate()
     registry = Registry()
-    registry.upgrade()
+    required = registry.upgrade_required()
     store = OperationStore.for_registry(registry)
     if not store.path.exists() and not store.path.is_symlink():
-        if all_deployments(registry._connect):
+        if not required:
             raise ValueError("Host operation journal is missing; inspect retained state")
+        # Provision before the Registry schema commit. An interruption leaves
+        # a valid empty journal and a still-upgradeable Registry, not a missing
+        # journal that is indistinguishable from lost user state.
         store.provision()
     store.validate()
+    registry.upgrade()
 
 
 def initialize(pin=None):
