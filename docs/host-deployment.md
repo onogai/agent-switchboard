@@ -181,5 +181,8 @@ owned disposable project.
 - Pinned [public Git fixture](https://github.com/onogai/agent-switchboard-shared/tree/test/mcp-host-git-fixture)
   covers actual checkout, isolated Python dependencies, HTTP/stdio, failed preparation,
   update and reinstall through the normal approved pipeline.
-- Third-party compatibility, crash injection, VM reboot and resource measurements
-  remain separate acceptance work.
+- Test-only worker exits inside the real SQLite commit transaction and after
+  commit before gate opening; normal Gateway startup restores the authoritative
+  version without rebuilding it.
+- Third-party compatibility, VM reboot and resource measurements remain separate
+  acceptance work.

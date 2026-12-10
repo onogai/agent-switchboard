@@ -3,8 +3,9 @@
 Requires a trusted local checkout containing the pinned private Host source.
 Never run this harness on a retained/production daemon. Fixture app artifacts
 are pre-seeded for lifecycle/fault tests; a separate scenario runs real Git
-checkout and dependency installation. Third-party compatibility, VM reboot,
-crash injection and performance acceptance are separate checks.
+checkout and dependency installation, plus deterministic worker crashes at
+the actual Registry transaction boundary. Third-party compatibility, VM
+reboot and performance acceptance are separate checks.
 """
 import argparse
 import json
@@ -87,8 +88,8 @@ def container(service):
     return containers.owned(core.STATE)[service]["Id"]
 
 
-def manage(*args, body=None):
-    result = command("docker", "exec", "-i", container("mcp"), "python", "-m",
+def manage(*args, body=None, service="mcp"):
+    result = command("docker", "exec", "-i", container(service), "python", "-m",
                      "gateway.host_cli", *args,
                      input_text=json.dumps(body) if body is not None else None)
     return json.loads(result.stdout)
@@ -282,6 +283,99 @@ def git_installation():
           "failed preparation, update and reinstall with retained state/grants", flush=True)
 
 
+# Test-only execution in the trusted Manager container after stopping
+# Gateway. The production worker lock is acquired normally; there is never
+# a second executing worker. os._exit bypasses all exception recovery.
+CRASH_WORKER = """
+import asyncio
+import os
+import sys
+from gateway.registry import Registry
+from gateway.host_management import HostManagement
+from gateway.host_worker import HostWorker
+from gateway import host_deployments as hd
+
+registry = Registry()
+store = HostManagement(registry).store
+worker = HostWorker(registry, store)
+boundary, operation_id = sys.argv[1:]
+if boundary == "before":
+    original = hd.commit_candidate_marker
+    def crash(db, source_id, deployment):
+        original(db, source_id, deployment)
+        print("CRASH: marker written inside uncommitted SQLite transaction", flush=True)
+        os._exit(73)
+    hd.commit_candidate_marker = crash
+elif boundary == "after":
+    def crash(*args, **kwargs):
+        print("CRASH: committed marker, before opening gate", flush=True)
+        os._exit(74)
+    hd.open_committed_gate = crash
+else:
+    raise ValueError(boundary)
+
+with store.worker_lock():
+    op = store.claim_approved_request()
+    assert op is not None and op["id"] == operation_id
+    asyncio.run(worker.execute(op))
+raise AssertionError("Expected crash boundary was not reached")
+"""
+
+
+def crash_recovery():
+    target = "githttp"
+    manager = "infrastructure_admin"
+    core_id = container("mcp")
+    recipe = {"repository": GIT_FIXTURE_REPO, "commit": GIT_FIXTURE_V1,
+              "recipe": "python-requirements", "transport": "http",
+              "command": ["python", "${APP_DIR}/mcp_fixture.py"],
+              "env": {"FIXTURE_TRANSPORT": "streamable-http"}}
+    for boundary, exit_code, status, result in (
+        ("before", 73, "failed", "v2:5"),
+        ("after", 74, "succeeded", "v1:6"),
+    ):
+        old = manage("inspect-installation", target)
+        manage("recipe-put", target, body=recipe)
+        request = manage("request", "update", target, "--recipe", target)
+        require(request["status"] == "pending", "Expected independent approval")
+        command("docker", "stop", "-t", "15", core_id)
+        try:
+            # Approval only after Gateway is stopped, so the real worker
+            # cannot race with the fault-injected worker in Manager.
+            manage("approve", request["id"], "--digest", request["digest"], service=manager)
+            crash = command("docker", "exec", container(manager), "python", "-c",
+                            CRASH_WORKER, boundary, request["id"], check=False)
+            require(crash.returncode == exit_code,
+                    f"Crash boundary {boundary} not reached: {crash.stdout} {crash.stderr}")
+            print(crash.stdout.strip(), flush=True)
+            interrupted = manage("inspect", request["id"], service=manager)
+            state = manage("inspect-installation", target, service=manager)["deployment"]
+            require(interrupted["status"] == "running", "Journal outcome recorded before crash")
+            require(state["gate_closed"] == 1, "Gate opened before recovery")
+            expected = old["deployment"]["committed_version"] if boundary == "before" else request["id"]
+            require(state["committed_version"] == expected, "Wrong durable marker after crash")
+            require(state["committed_operation"] == expected, "Wrong committed operation after crash")
+            # Verify recovery does not rebuild the authoritative app.
+            app = "/data/apps/" + target + "-" + expected
+            inode = command("docker", "exec", container(HOST_SERVICE), "stat", "-c", "%i", app).stdout.strip()
+        finally:
+            command("docker", "start", core_id)
+        recovered = wait_operation(request["id"], status)
+        require("restored and verified" in recovered["outcome"] if boundary == "before"
+                else "recovered and verified" in recovered["outcome"],
+                "Unexpected recovery outcome: " + str(recovered["outcome"]))
+        row = wait_gate(target)
+        require(row["deployment"]["committed_version"] == expected and row["endpoint"] == old["endpoint"],
+                "Recovery changed authoritative identity")
+        require(command("docker", "exec", container(HOST_SERVICE), "stat", "-c", "%i", app).stdout.strip() == inode,
+                "Recovery rebuilt authoritative application")
+        call_tool(target, result)
+        for peer in ("httpfixture", "stdiofixture", "gitstdio"):
+            wait_gate(peer)
+        print("PASS: abrupt worker exit " + boundary + " SQLite commit; normal Gateway startup recovery", flush=True)
+    call_tool("gitstdio", "v1:3")
+
+
 def network_checks():
     row = containers.owned(core.STATE)[HOST_SERVICE]
     containers.verify_container(row, containers.image(), core.STATE, running=True)
@@ -371,6 +465,7 @@ def main():
             network_checks()
             logical_lifecycle()
             git_installation()
+            crash_recovery()
             if args.restart_docker:
                 daemon_restart()
                 core.start_services()
