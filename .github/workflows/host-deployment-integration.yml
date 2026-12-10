@@ -8,6 +8,7 @@ on:
       - 'compose.yaml'
       - 'tests/integration/host_deployment.py'
       - 'tests/integration/host_firewall.py'
+      - 'tests/integration/reset_docker.py'
       - '.github/workflows/host-deployment-integration.yml'
   workflow_dispatch:
 permissions:
@@ -30,6 +31,17 @@ jobs:
     env:
       SWITCHBOARD_TEST_HOST_DEPLOYMENT_DOCKER: '1'
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: true
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Reset dedicated disposable test VM
+        if: runner.environment == 'self-hosted'
+        env:
+          SWITCHBOARD_TEST_RESET_DOCKER: '1'
+        run: python3 tests/integration/reset_docker.py
       - name: Verify dedicated disposable Docker environment
         run: |
           test "$(id -u)" -ne 0
@@ -40,12 +52,6 @@ jobs:
           test -z "$(docker volume ls -q)"
           sudo -n iptables -S DOCKER-USER
           test "$(sysctl -n net.bridge.bridge-nf-call-iptables)" = 1
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          submodules: true
-          fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Resolve exact pinned Host source revision
         id: host
         run: |

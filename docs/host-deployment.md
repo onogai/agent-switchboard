@@ -141,6 +141,20 @@ on the home runner from public PR code. Run from the trusted branch checkout
 with the documented explicit opt-in. The reboot acceptance still requires
 external VM stop/start and independent verification of the retained state.
 
+### Disposable Lima runner contract
+
+The existing `lima-switchboard-test` VM is exclusively for tests. The
+operator stops the runner before manual experiments and resumes it when
+ready to discard them. Both self-hosted deployment integration workflows
+run `tests/integration/reset_docker.py` before their existing preflight.
+It requires explicit opt-in, the exact VM hostname, and a local rootful
+Docker socket. It removes all containers, volumes, user-defined networks
+and the two owned MCP Host firewall chains, retaining image/build caches,
+host files, credentials and AppArmor profiles. Test state in host bind
+mounts is not deleted. Never register the same runner label on a retained
+or production VM. The existing test cleanup assertions remain in place;
+a subsequent run automatically clears leftovers from a failed run.
+
 For the private development repository, the MCP Host deployment integration
 workflow can run on the trusted dedicated self-hosted runner. Configure the
 runner user's GitHub App read-only credential helper once (see

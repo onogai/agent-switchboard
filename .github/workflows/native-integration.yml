@@ -60,6 +60,11 @@ jobs:
           submodules: true
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Reset dedicated disposable test VM
+        if: runner.environment == 'self-hosted'
+        env:
+          SWITCHBOARD_TEST_RESET_DOCKER: '1'
+        run: python3 tests/integration/reset_docker.py
       - name: Verify dedicated Docker environment
         run: |
           test "$(id -u)" -ne 0
