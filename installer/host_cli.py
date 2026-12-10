@@ -32,8 +32,7 @@ def main(argv=None):
         root = install_cli.STATE
         with host_deployment.lifecycle_lock(root):
             if args.action == "start":
-                host_deployment.set_desired(root, True)
-                value = host_deployment.reconcile(root, install_cli.run)
+                value = host_deployment.start(root, install_cli.run)
             elif args.action == "stop":
                 host_deployment.stop_for_reconcile(root, explicit=True)
                 value = host_deployment.status(root)

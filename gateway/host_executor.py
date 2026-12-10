@@ -166,7 +166,7 @@ class HostExecutor:
                 raise HostError("Physical Host unavailable")
             # A retained Installer observation permits an attempt, not proof
             # of backend reachability. Probe before mutating deployment state.
-            await self.backend.status()
+            status = await self.backend.status()
             if op["action"] != "uninstall":
                 recipe = op["snapshot"]["recipe"]
                 reserved = await asyncio.to_thread(hd.reserve_source, self.connect, target,
@@ -176,7 +176,6 @@ class HostExecutor:
                     raise HostError("Approved recipe plan no longer matches pinned execution semantics")
                 if op["phase"] != "prepared":
                     await self._set_phase(op, "preparing")
-                    status = await self.backend.status()
                     if status["busy"]:
                         raise HostError("Previous backend work is still in progress")
                     if not await self._runtime_activation_requested():

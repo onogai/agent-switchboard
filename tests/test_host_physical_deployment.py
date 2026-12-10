@@ -61,6 +61,21 @@ class PhysicalDeploymentTests(unittest.TestCase):
                 host.reconcile(self.root, lambda *args: None)
             docker.assert_not_called()
 
+    def test_explicit_start_is_idempotent_for_verified_current_boot(self):
+        row = {"Id": "host", "State": {"Running": True, "StartedAt": "boot-time"}}
+        observed = host.observe(self.root, "running", boot_id="boot", started=row)
+        with patch.object(container, "owned", return_value={HOST_SERVICE: row}), \
+                patch.object(container, "verify_local_daemon"), patch.object(container, "image"), \
+                patch.object(container, "verify_container"), patch.object(container, "verify_peer_addresses"), \
+                patch.object(container, "verify_network"), patch.object(container, "inspect"), \
+                patch.object(host.firewall, "verify"), patch.object(host, "reconcile") as reconcile:
+            self.assertEqual("boot", host.start(self.root, None)["boot_id"])
+            self.assertEqual(observed, host.last_observation(self.root))
+            reconcile.assert_not_called()
+            row["State"]["StartedAt"] = "different-boot"
+            host.start(self.root, None)
+            reconcile.assert_called_once_with(self.root, None)
+
     def test_network_must_not_include_untrusted_peer(self):
         from installer.host_contract import SUBNET, GATEWAY, BRIDGE, OWNER_LABEL
         value = {"Driver": "bridge", "Scope": "local", "EnableIPv6": False, "Internal": False,

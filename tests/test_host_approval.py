@@ -1,4 +1,5 @@
 """Real Manager HTTP approval boundaries and immutable trusted plans."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -89,6 +90,20 @@ class HostApprovalTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(409, (await self.decision(op, headers)).status_code)
         self.assertEqual("pending", self.store.get_operation(op["id"])["status"])
         self.assertEqual(401, (await self.decision(op, headers)).status_code)
+
+    async def test_retained_running_observation_is_not_backend_reachability(self):
+        path = self.config.gateway_db_path.with_name("host-physical.json")
+        path.write_text(json.dumps({"desired_running": True, "observed": "running",
+                                    "boot_id": "previous-boot", "observed_at": 1}))
+        path.chmod(0o600)
+        with patch("gateway.host_management.HostBackend.status", side_effect=OSError("unreachable")):
+            response = await self.client.get("/admin/api/host/runtime")
+        self.assertEqual(200, response.status_code)
+        status = response.json()
+        self.assertTrue(status["physical_execution_permitted"])
+        self.assertEqual("running", status["physical"]["observed"])
+        self.assertFalse(status["observed"]["reachable"])
+        self.assertEqual("unavailable", status["observed"]["phase"])
 
     async def test_lifecycle_and_unreachable_status(self):
         headers = await self.csrf()

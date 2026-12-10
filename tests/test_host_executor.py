@@ -157,6 +157,25 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(port, self.state()["port"])
         self.assertTrue(self.granted())
 
+    async def test_deferred_reinstall_offline_start_then_runtime_enable(self):
+        await self.initial()
+        self.store.queue_lifecycle("stop", "example")
+        await self.w.process_next_lifecycle()
+        await self.w.execute(self.approved("uninstall"))
+        candidate = self.approved("install")
+        await self.w.execute(candidate)
+        self.store.queue_lifecycle("disable")
+        await self.w.process_next_lifecycle()
+        self.store.queue_lifecycle("start", "example")
+        await self.w.process_offline()
+        self.assertTrue(self.store.lifecycle_target("example")["enabled"])
+        self.assertFalse(self.store.lifecycle_target("example")["installed"])
+        self.assertEqual("deferred", self.store.get_operation(candidate["id"])["status"])
+        self.store.queue_lifecycle("enable")
+        await self.w.process_next_lifecycle()
+        self.assertEqual("succeeded", self.store.get_operation(candidate["id"])["status"])
+        self.assertTrue(self.granted())
+
     async def test_slow_preparation_preserves_old_access(self):
         old = await self.initial()
         self.backend.prepare_started = asyncio.Event()

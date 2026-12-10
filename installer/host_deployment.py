@@ -65,11 +65,23 @@ def set_desired(root, running):
     atomic_json(root / "host-container.json", {"desired_running": running})
 
 
-def observe(root, phase, *, boot_id=None):
+def observe(root, phase, *, boot_id=None, started=None):
     value = {"desired_running": desired_running(root), "observed": phase,
              "boot_id": boot_id, "observed_at": int(time.time())}
+    if started is not None:
+        value.update(container_id=started["Id"], started_at=started["State"]["StartedAt"])
     atomic_json(deployment.core_directory(root) / "host-physical.json", value)
     return value
+
+
+def last_observation(root):
+    path = deployment.core_directory(root) / "host-physical.json"
+    try:
+        deployment.private_file(path)
+        value = json.loads(path.read_text())
+        return value if isinstance(value, dict) else {}
+    except (InstallError, OSError, ValueError):
+        return {}
 
 
 def host_directory(root):
@@ -140,7 +152,8 @@ def reconcile(root, compose_run):
         firewall.verify()
         started_id = row["Id"]
         container.docker("start", started_id)
-        container.verify_container(container.inspect("container", started_id), pinned, root, running=True)
+        started = container.inspect("container", started_id)
+        container.verify_container(started, pinned, root, running=True)
         container.verify_peer_addresses(container.owned(root))
         firewall.verify()
         # Do not let the worker resume until the management plane is reachable
@@ -154,7 +167,7 @@ def reconcile(root, compose_run):
             if time.monotonic() >= deadline:
                 raise InstallError("Managed Host did not reach passive startup")
             time.sleep(.5)
-        return observe(root, "running", boot_id=uuid.uuid4().hex)
+        return observe(root, "running", boot_id=uuid.uuid4().hex, started=started)
     except BaseException:
         if started_id is not None:
             container.docker("stop", "--time", "15", started_id)
@@ -162,27 +175,53 @@ def reconcile(root, compose_run):
         raise
 
 
+def verify_running(root, containers):
+    row = containers[HOST_SERVICE]
+    observation = last_observation(root)
+    if (not desired_running(root) or observation.get("observed") != "running"
+            or observation.get("desired_running") is not True
+            or not isinstance(observation.get("boot_id"), str)
+            or not observation["boot_id"]
+            or observation.get("container_id") != row["Id"]
+            or not row["State"].get("StartedAt")
+            or observation.get("started_at") != row["State"]["StartedAt"]):
+        raise InstallError("Running Host has no matching trusted startup observation")
+    container.verify_local_daemon()
+    container.verify_container(row, container.image(), root, running=True)
+    container.verify_peer_addresses(containers)
+    container.verify_network(root, container.inspect("network", NETWORK), {r["Id"] for r in containers.values()})
+    firewall.verify()
+    return {**observation, "firewall": "verified"}
+
+
+def start(root, compose_run):
+    """Explicit local start is a no-op for a verified current managed boot."""
+    containers = container.owned(root)
+    row = containers.get(HOST_SERVICE)
+    if row and row["State"]["Running"] and desired_running(root):
+        try:
+            return verify_running(root, containers)
+        except (InstallError, OSError, ValueError):
+            pass  # Reconcile stops it before any repair or firewall changes.
+    set_desired(root, True)
+    return reconcile(root, compose_run)
+
+
 def status(root):
     containers = container.owned(root)
     row = containers.get(HOST_SERVICE)
     if row and row["State"]["Running"]:
         try:
-            if not desired_running(root):
-                raise InstallError("Host is running against local stop intent")
-            container.verify_local_daemon()
-            container.verify_container(row, container.image(), root, running=True)
-            container.verify_peer_addresses(containers)
-            container.verify_network(root, container.inspect("network", NETWORK), {r["Id"] for r in containers.values()})
-            firewall.verify()
+            return verify_running(root, containers)
         except (InstallError, OSError, ValueError):
             stop_for_reconcile(root)
-            raise InstallError("MCP Host stopped: isolation verification failed") from None
-        return {"desired_running": desired_running(root), "observed": "running",
-                "container_id": row["Id"], "firewall": "verified"}
+            raise InstallError("MCP Host stopped: isolation or managed startup verification failed") from None
+    previous = last_observation(root)
     value = observe(root, "unavailable" if desired_running(root) else "stopped")
     # Fence a retained catalog even if the physical container already crashed.
-    try:
-        fence(root, containers)
-    except InstallError:
-        pass  # Worker observes unavailable and fences on its own.
+    if previous.get("observed") in ("running", "transitioning"):
+        try:
+            fence(root, containers)
+        except InstallError:
+            pass  # Worker observes unavailable and fences on its own.
     return {**value, "container_id": row["Id"] if row else None}

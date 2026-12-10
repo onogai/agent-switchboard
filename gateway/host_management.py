@@ -157,7 +157,7 @@ class HostManagement:
             pass  # Unreachable is unknown, never confirmed passive.
         physical = await asyncio.to_thread(read_physical_state, self.registry)
         return {"activation_requested": desired, "observed": observed, "requests": requests,
-                "physical": physical, "physical_execution_permitted": physical_execution_permitted(self.registry)}
+                "physical": physical, "physical_execution_permitted": physical is None or physical["observed"] == "running"}
 
     async def logs(self, target):
         await asyncio.to_thread(self.inspect_installation, target)
