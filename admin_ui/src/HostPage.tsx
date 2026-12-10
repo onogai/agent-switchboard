@@ -79,6 +79,8 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
             <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>Digest: {review.digest}</Typography>
             {review.outcome && <Alert severity="info">{review.outcome}</Alert>}
             {review.status === 'pending' && <Alert severity="warning">Review the exact commit, commands, environment and warnings. Approval authorizes this snapshot only.</Alert>}
+            {Array.isArray(review.snapshot.plan?.warnings) && review.snapshot.plan.warnings.map((warning, index) =>
+              <Alert key={index} severity="warning">{String(warning)}</Alert>)}
             <Box component="pre" sx={{ fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', p: 2, bgcolor: 'action.hover', borderRadius: 1 }}>
               {JSON.stringify(review.snapshot, null, 2)}
             </Box>

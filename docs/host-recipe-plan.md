@@ -6,14 +6,14 @@ repository. Core carries a byte-identical, reviewed copy in
 This avoids a new package, a new runtime service, or network access during
 Core installation and approval. Do not edit the Core copy independently.
 
-The trusted approval producer will use `render_installation_plan` to show
+The trusted approval producer uses `render_installation_plan` to show
 the exact checkout, commit verification, dependency and launch argv,
-build/runtime environment and migration/lockfile warnings. It must bind the
-rendered plan and recipe to the immutable approval snapshot. If port/version
-allocation follows preparation of a request, only explicit Core-owned
-reservation placeholders may be resolved later; no unreviewed command,
-environment or recipe changes. The final binding belongs to the management
-API increment, not this source-sharing refactor.
+build/runtime environment and migration/lockfile warnings. It binds the
+rendered plan and recipe to the immutable approval snapshot. The exact
+endpoint and port are reserved before human review; the operation ID is
+used for the prepared version directory. Rejected requests leave an inert
+gated reservation. The executor re-renders the plan and fails closed if
+it differs or is missing. No unreviewed commands or substitutions.
 
 Update the Host source first, review it, copy the exact file and record its
 commit and Git blob SHA. Core unit tests verify the pin; cross-repository

@@ -288,7 +288,14 @@ class HostExecutor:
         state = next((r for r in deployments if r["source_id"] == target), None)
         committed = state is not None and state["committed_operation"] == op["id"]
         if state is None or (state["operation_id"] != op["id"] and not committed):
-            # Preparation may have left an isolated app directory. Never replay it.
+            # Never replay preparation. Discard a complete unused candidate
+            # only if the backend confirms no work is still in progress.
+            if op["action"] != "uninstall":
+                try:
+                    if not (await self.backend.status())["busy"]:
+                        await self._discard_version(target, op["id"])
+                except Exception:
+                    log.warning("Host preparation cleanup unavailable for %s", target)
             await self._record_outcome(op, False, reason + "; no uncommitted cutover to recover")
             return
         try:

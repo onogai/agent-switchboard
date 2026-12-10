@@ -29,3 +29,5 @@ class HostCLITests(unittest.TestCase):
                 self.assertEqual("local-operator", store.get_operation(op["id"])["decided_by"])
                 self.assertEqual(op["id"], store.claim_approved_request()["id"])
                 self.assertEqual(1, host_cli.main(["approve", op["id"], "--digest", op["digest"]]))
+                self.assertEqual(0, host_cli.main(["lifecycle", "disable"]))
+                self.assertEqual("disable", store.claim_lifecycle()["action"])

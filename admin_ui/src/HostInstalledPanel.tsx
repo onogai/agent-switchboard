@@ -26,6 +26,7 @@ export function HostInstalledPanel({ rows, onOperation }: {
   })
   const status = runtime.data
   const pending = (target: string | null) => status?.requests.some(r => r.target === target && (r.status === 'queued' || r.status === 'running'))
+  const disablePending = status?.requests.some(r => r.action === 'disable' && (r.status === 'queued' || r.status === 'running'))
   const unavailable = !status || status.observed.phase === 'unavailable'
   const busy = !!status?.observed.busy
   const request = (action: HostLifecycleAction, target?: string) => {
@@ -39,7 +40,7 @@ export function HostInstalledPanel({ rows, onOperation }: {
         <Chip label={status?.observed.phase || 'unavailable'} color={unavailable ? 'default' : status?.observed.phase === 'active' ? 'success' : 'default'} />
         {status && <Chip variant="outlined" label={status.activation_requested ? 'Activation requested' : 'Deactivation requested'} />}
         <Button onClick={() => request('enable')} disabled={unavailable || pending(null) || mutate.isPending}>Enable runtime</Button>
-        <Button color="error" onClick={() => request('disable')} disabled={!status || pending(null) || mutate.isPending}>Disable runtime</Button>
+        <Button color="error" onClick={() => request('disable')} disabled={!status || disablePending || mutate.isPending}>Disable runtime</Button>
       </Stack>
       {unavailable && <Alert severity="warning" sx={{ mt: 1 }}>Host unavailable. Check container status with the local host CLI. Unreachable does not mean stopped.</Alert>}
       {busy && <Typography color="text.secondary">Backend work in progress.</Typography>}
