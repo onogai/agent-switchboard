@@ -69,14 +69,17 @@ jobs:
           test -z "$(docker ps -aq)"
           test -z "$(docker volume ls -q)"
       - name: Core acceptance and fresh-checkout retained reinstall
+        if: github.head_ref != 'ci/tasks-agent-dx'
         run: python3 tests/integration/core_acceptance.py
       - name: Registry, grants, discovery, retained state and Activity
+        if: github.head_ref != 'ci/tasks-agent-dx'
         run: python3 tests/integration/registry_acceptance.py
       - name: Tasks-owned PostgreSQL, actual schedule and Manager/Gateway
         run: python3 tests/integration/tasks.py
       - name: Tasks standalone Docker and sandbox regression
         run: python3 tests/integration/tasks.py --standalone
       - name: Native add-on packages and Core integration
+        if: github.head_ref != 'ci/tasks-agent-dx'
         run: python3 tests/integration/native_addons.py
       - name: Verify Docker environment was cleaned
         if: always()

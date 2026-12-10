@@ -17,11 +17,11 @@ import core_acceptance as acceptance
 native, core = addons.native, addons.core
 run, cli = addons.run, addons.cli
 URL = "https://github.com/onogai/agent-switchboard-tasks.git"
-COMMIT = "537d4bf0f6eb97a9e05afe58ebe661471db1c31f"
+COMMIT = "40972310871a44ee0146c7ecae9fb3e01ac18b77"
 NAMES = ("tasksci", "taskscisecond")
 SECRETS = ("pgpassword", "mcptoken", "admintoken", "multisteptoken", "coretoken")
 TASK_ID = "native-schedule"
-TOOLS = {"get_task", "list_jobs", "get_job", "upsert_task", "run_task", "set_task_paused"}
+TOOLS = {"get_task", "list_jobs", "get_job", "upsert_task", "run_task", "set_task_paused", "list_tasks", "validate_definition", "instructions"}
 
 GATEWAY_CALL = """
 import asyncio,json,sys
@@ -54,17 +54,24 @@ def gateway(tool, arguments=None, *, denied=False):
 
 
 def register_tools(name):
-    records = addons.discovered(name, 13)
+    records = addons.discovered(name, 15)
     assert all(t["status"]=="review" and not t["grants"] for t in records)
     tools = {t["upstream_name"]:t["public_name"] for t in records}
     assert TOOLS <= set(tools)
     gateway(tools["get_task"], denied=True)
+    gateway(tools["search_execution_tools"], denied=True)
     native.manager("""
 import json,sys
 from gateway.registry import Registry
 for tid in json.load(sys.stdin):
     Registry().set_tool(tid,{"review":True,"grants":["unattended"]})
 """, [t["id"] for t in records if t["upstream_name"] in TOOLS])
+    gateway(tools["search_execution_tools"], denied=True)
+    native.manager("""
+import json,sys
+from gateway.registry import Registry
+Registry().set_tool(json.load(sys.stdin),{"review":True,"grants":["unattended"]})
+""", next(t["id"] for t in records if t["upstream_name"] == "search_execution_tools"))
     return tools
 
 
@@ -84,6 +91,9 @@ def services(name, state):
         for secret in SECRETS:
             # Never include secret content in a failure message.
             assert (state/"secrets"/secret).read_text().strip() not in json.dumps(row["Config"]["Env"])
+    for service in (name, name+"worker"):
+        mount = next(m for m in result[service]["Mounts"] if m["Destination"] == "/run/secrets/coretoken")
+        assert not mount["RW"]
     assert len(native.owned_networks(name,state))==1
     assert run("docker","exec",result[name+"worker"]["Id"],"cat","/proc/self/attr/current",capture=True)=="codex-security-container (enforce)"
     run("docker","exec",result["tasksdb"]["Id"],"/usr/local/bin/health.sh")
@@ -135,10 +145,28 @@ Registry().set_tool("switchboard/status",{"review":True,"grants":["unattended"]}
                 "do":[{"status":{"call":"switchboard.mcp","with":{"name":"switchboard_status","arguments":{}}}}]}
     args={"task_id":TASK_ID,"cron":"* * * * *","timezone":"UTC","definition":definition,
           "input":{"marker":"preserved"},"retry_limit":0}
+    guidance=gateway(tools["instructions"])
+    assert guidance["version"]==2
+    exact=gateway(tools["search_execution_tools"],{"name":"switchboard_status"})
+    assert exact["status"]=="available" and exact["tool"]["name"]=="switchboard_status"
+    assert isinstance(exact["tool"]["inputSchema"],dict)
+    assert gateway(tools["search_execution_tools"],{"name":"missing-fixture-tool"})["tool"] is None
+    validated=gateway(tools["validate_definition"],{"definition":definition})
+    assert validated["valid"] and validated["preflight"]["status"]=="passed", validated
     gateway(tools["upsert_task"],args)
     completed=wait_job(tools)
     completed_id=completed["job_id"]
-    gateway(tools["set_task_paused"],{"task_id":TASK_ID,"paused":True})
+    paused=gateway(tools["set_task_paused"],{"task_id":TASK_ID,"paused":True})["task"]
+    detail=gateway(tools["get_task"],{"task_id":TASK_ID})["task"]
+    assert paused["config"]==detail["config"] and detail["paused"]
+    compact=next(t for t in gateway(tools["list_tasks"])["tasks"] if t["task_id"]==TASK_ID)
+    assert "data" not in compact and "options" not in compact and "config" not in compact
+    legacy=next(t for t in gateway(tools["list_tasks"],{"include_definition":True})["tasks"] if t["task_id"]==TASK_ID)
+    assert legacy["data"]==detail["data"] and legacy["options"]==detail["options"]
+    config=dict(detail["config"],cron="0 0 1 1 *")
+    changed=gateway(tools["upsert_task"],config)["task"]
+    assert changed["paused"] and changed["config"]==config
+    print("PASS agent authoring tools, explicit grant, advisory validation and Task config round trip",flush=True)
     print("PASS actual due schedule and deterministic MCP step through private Core Gateway",flush=True)
 
     # Real Manager session/PIN/CSRF and authenticated Tasks panel.
