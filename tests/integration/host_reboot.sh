@@ -6,7 +6,7 @@ revision="${2:-feat/mcp-host-integration}"
 guest() { limactl shell "$instance" -- "$@"; }
 [[ "$(guest hostname)" == lima-switchboard-test ]] || { echo "Wrong VM" >&2; exit 1; }
 # Disable auto-start across the two VM boots. Never interrupt a running job.
-unit="$(guest bash -lc 'systemctl list-unit-files --type=service --no-legend "actions.runner.*.service" | awk "{print \\$1}"')"
+unit="$(guest systemctl list-unit-files --type=service --no-legend 'actions.runner.*.service' | awk '{print $1}')"
 [[ "$unit" == actions.runner.*.service && "$unit" != *$'\n'* ]] || { echo "Expected exactly one runner service" >&2; exit 1; }
 if guest pgrep -x Runner.Worker >/dev/null; then
   echo "Runner job active; run after CI completes" >&2
