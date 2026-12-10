@@ -52,12 +52,12 @@ class PhysicalDeploymentTests(unittest.TestCase):
             image.assert_not_called()
             docker.assert_not_called()
 
-    def test_no_start_without_firewall(self):
+    def test_no_start_with_invalid_network(self):
         peers = {service: {"Id": service, "State": {"Running": True}}
                  for service in PEERS}
         with patch.object(container, "owned", return_value=peers), patch.object(container, "image"), \
-                patch.object(container, "verify_local_daemon"), patch.object(container, "ensure_network"), \
-                patch.object(host.firewall, "apply", side_effect=host.InstallError("no firewall privilege")), \
+                patch.object(container, "verify_local_daemon"), \
+                patch.object(container, "ensure_network", side_effect=host.InstallError("network conflict")), \
                 patch.object(container, "attach_peers") as attach, patch.object(container, "docker") as docker:
             with self.assertRaises(host.InstallError):
                 host.reconcile(self.root, None)
@@ -72,10 +72,11 @@ class PhysicalDeploymentTests(unittest.TestCase):
         stopped = {**peers, HOST_SERVICE: {"Id": "host", "State": {"Running": False}}}
         with patch.object(container, "owned", side_effect=[peers, stopped]), patch.object(container, "image"), \
                 patch.object(container, "verify_local_daemon"), patch.object(container, "ensure_network"), \
-                patch.object(host.firewall, "apply"), patch.object(container, "attach_peers"), \
+                patch.object(container, "attach_peers"), \
                 patch.object(container, "verify_container"), patch.object(container, "verify_network"), \
-                patch.object(container, "inspect"), patch.object(container, "verify_peer_addresses"), \
-                patch.object(host, "fence"), patch.object(host.firewall, "verify", side_effect=host.InstallError("missing rule")), \
+                patch.object(container, "inspect"), \
+                patch.object(container, "verify_peer_addresses", side_effect=host.InstallError("peer mismatch")), \
+                patch.object(host, "fence"), \
                 patch.object(container, "docker") as docker:
             with self.assertRaises(host.InstallError):
                 host.reconcile(self.root, lambda *args: None)
@@ -88,7 +89,7 @@ class PhysicalDeploymentTests(unittest.TestCase):
                 patch.object(container, "verify_local_daemon"), patch.object(container, "image"), \
                 patch.object(container, "verify_container"), patch.object(container, "verify_peer_addresses"), \
                 patch.object(container, "verify_network"), patch.object(container, "inspect"), \
-                patch.object(host.firewall, "verify"), patch.object(host, "reconcile") as reconcile:
+                patch.object(host, "reconcile") as reconcile:
             self.assertEqual("boot", host.start(self.root, None)["boot_id"])
             self.assertEqual(observed, host.last_observation(self.root))
             reconcile.assert_not_called()

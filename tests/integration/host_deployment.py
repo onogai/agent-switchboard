@@ -10,16 +10,19 @@ import argparse
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from installer import install_cli as core, host_deployment as host, host_firewall as fw, host_container as containers
-from installer.host_contract import GATEWAY, HOST_SERVICE, HOST_IP, NETWORK, PEERS
-from host_firewall import SERVER, cleanup_firewall, connect, require, wait_listening
+from installer import install_cli as core, host_deployment as host, host_container as containers
+from installer.host_contract import HOST_SERVICE, HOST_IP, NETWORK, PEERS
+
+
+def require(value, message):
+    if not value:
+        raise AssertionError(message)
 
 FIXTURE = """
 import os
@@ -669,12 +672,10 @@ def third_party_recipes(checkout):
 def network_checks(*, extended=False):
     row = containers.owned(core.STATE)[HOST_SERVICE]
     containers.verify_container(row, containers.image(), core.STATE, running=True)
-    fw.verify()
-    for service, addr in PEERS.items():
-        peer = container(service)
-        connect(peer, HOST_IP, 8099, True)
-        connect(row["Id"], addr, 8766 if service == "mcp" else 8768, False)
-    connect(row["Id"], PEERS["mcp"], 8767, False)
+    for service in PEERS:
+        command("docker", "exec", container(service), "python", "-c",
+                "import socket, sys; socket.create_connection((sys.argv[1], 8099), timeout=3).close()",
+                HOST_IP)
     for scope in ("all", "default"):
         require(command("docker", "exec", row["Id"], "cat",
                         "/proc/sys/net/ipv6/conf/" + scope + "/disable_ipv6").stdout.strip() == "1",
@@ -687,40 +688,9 @@ def network_checks(*, extended=False):
                 "assert reserved_endpoint('http://' + sys.argv[1] + ':8100/mcp')",
                 qualified, HOST_IP)
         print("PASS: actual Gateway resolves and reserves network-qualified Host alias", flush=True)
-        private_network_checks(row["Id"])
     command("docker", "exec", row["Id"], "python", "-c",
             "import urllib.request; assert urllib.request.urlopen('https://example.com',timeout=12).status==200")
-    print("PASS: actual Host image isolation, trusted inbound and public HTTPS", flush=True)
-
-
-def private_network_checks(host_id):
-    """Use actual Host as source; all denied destinations have live listeners."""
-    network = "sb-host-deployment-private-probe"
-    private = "sb-host-deployment-private-probe"
-    with socket.socket() as listener:
-        listener.bind(("0.0.0.0", 0))
-        listener.listen()
-        local_port = listener.getsockname()[1]
-        try:
-            command("docker", "network", "create", network)
-            command("docker", "run", "-d", "--name", private, "--network", network,
-                    "--publish", "0.0.0.0::8766", "--entrypoint", "python",
-                    containers.image()["Id"], "-c", SERVER)
-            row = containers.inspect("container", private)
-            address = row["NetworkSettings"]["Networks"][network]["IPAddress"]
-            published = int(row["NetworkSettings"]["Ports"]["8766/tcp"][0]["HostPort"])
-            wait_listening(private, "127.0.0.1", 8766)
-            for endpoint in ((address, 8766), ("127.0.0.1", published), (GATEWAY, local_port)):
-                with socket.create_connection(endpoint, timeout=3):
-                    pass
-            connect(host_id, address, 8766, False)
-            connect(host_id, GATEWAY, published, False)
-            connect(host_id, GATEWAY, local_port, False)
-            connect(private, HOST_IP, 8099, False)
-        finally:
-            command("docker", "rm", "-f", private, check=False)
-            command("docker", "network", "rm", network, check=False)
-    print("PASS: actual Host image denied private, host-local and published endpoints", flush=True)
+    print("PASS: actual Host container contract, peer connectivity and public HTTPS", flush=True)
 
 
 def physical_stop():
@@ -733,32 +703,6 @@ def physical_start():
     with host.lifecycle_lock(core.STATE):
         host.set_desired(core.STATE, True)
         require(host.reconcile(core.STATE, core.run)["observed"] == "running", "Physical start failed")
-
-
-def check_fail_closed_start():
-    # The actual Host is stopped here. Remove an owned jump only on the
-    # disposable daemon, then simulate lack of firewall write privilege.
-    from unittest.mock import patch
-    fw.iptables("-D", "FORWARD", *fw._jump(fw.FORWARD_CHAIN))
-    try:
-        try:
-            fw.verify()
-        except fw.InstallError:
-            pass
-        else:
-            raise AssertionError("Missing enforcement was accepted")
-        with patch.object(fw, "apply", side_effect=fw.InstallError("fixture: firewall privilege unavailable")):
-            try:
-                physical_start()
-            except fw.InstallError:
-                pass
-            else:
-                raise AssertionError("Host start accepted unavailable enforcement")
-        require(not containers.owned(core.STATE)[HOST_SERVICE]["State"]["Running"],
-                "Host started without verified enforcement")
-    finally:
-        fw.apply()
-    print("PASS: missing rules detected and actual Host start refused on simulated privilege failure", flush=True)
 
 
 def wait_gate(target):
@@ -786,8 +730,6 @@ def main():
     require(not containers.docker("ps", "-aq").stdout.strip(), "Docker daemon must have no containers")
     require(not containers.docker("volume", "ls", "-q").stdout.strip(), "Docker daemon must have no volumes")
     require(containers.inspect("network", NETWORK, missing=True) is None, "Host network already exists")
-    for chain in (fw.FORWARD_CHAIN, fw.INPUT_CHAIN):
-        require(fw.iptables("-S", chain, check=False).returncode != 0, "Firewall chain already exists")
     containers.verify_local_daemon()
     with tempfile.TemporaryDirectory(prefix="sb-host-integration-") as root:
         core.select_state_root(root)
@@ -822,7 +764,6 @@ def main():
             core.start_services()
             require(host.status(core.STATE)["observed"] == "stopped", "Reconciliation ignored stop intent")
             require(manage("runtime-status")["activation_requested"], "Physical stop altered runtime intent")
-            check_fail_closed_start()
             physical_start()
             runtime("active")
             wait_gate("httpfixture")
@@ -858,16 +799,13 @@ def main():
                 print("PASS: Docker daemon restart with both running and stopped physical intents", flush=True)
             print("PASS: real pinned Host + Core/Manager deployment and physical lifecycle", flush=True)
         finally:
-            # Remove only the explicitly disposable owned project, including
-            # profile-scoped Host, before dropping its dedicated firewall.
+            # Remove only the explicitly disposable owned project, including Host.
             try:
                 if core.STATE.exists() and containers.owned(core.STATE):
                     physical_stop()
                     core.run("--profile", "host-managed", "down", "-v")
             finally:
-                # Do not remove enforcement while a fixture container survives.
-                require(not containers.docker("ps", "-aq").stdout.strip(), "Containers remain; retain firewall")
-                cleanup_firewall()
+                require(not containers.docker("ps", "-aq").stdout.strip(), "Containers remain")
                 containers.docker("network", "rm", NETWORK, check=False)
 
 

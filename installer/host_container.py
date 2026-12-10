@@ -11,7 +11,6 @@ import subprocess
 import tempfile
 
 from . import deployment_config as deployment
-from .host_firewall import local_routes
 from .host_command import command
 from .host_contract import (HOST_SERVICE, HOST_IMAGE, HOST_REVISION, NETWORK, BRIDGE,
                             SUBNET, GATEWAY, HOST_IP, PEERS, DNS, OWNER_LABEL)
@@ -121,12 +120,22 @@ def verify_peer_addresses(containers):
             raise InstallError("Trusted peer attachment changed: " + service)
 
 
+def local_routes():
+    """Read-only check for conflicts with the dedicated bridge subnet."""
+    try:
+        rows = json.loads(command("ip", "-j", "-4", "route", "show", "table", "all").stdout)
+        return tuple(sorted({str(ipaddress.IPv4Network(r["dst"], strict=False))
+                             for r in rows if r.get("dst") not in (None, "default", "0.0.0.0/0")}))
+    except (ValueError, KeyError, TypeError) as exc:
+        raise InstallError("Cannot verify IPv4 host routes") from exc
+
+
 def ensure_network(root, containers):
     value = inspect("network", NETWORK, missing=True)
     ids = {row["Id"] for row in containers.values()}
     if value is None:
         subnet = ipaddress.IPv4Network(SUBNET)
-        if any(subnet.overlaps(ipaddress.IPv4Network(route)) for route in local_routes(include_covered=True)):
+        if any(subnet.overlaps(ipaddress.IPv4Network(route)) for route in local_routes()):
             raise InstallError("Dedicated MCP Host subnet conflicts with an existing local route")
         docker("network", "create", "--driver", "bridge", "--subnet", SUBNET,
                "--gateway", GATEWAY, "--opt", "com.docker.network.bridge.name="+BRIDGE,

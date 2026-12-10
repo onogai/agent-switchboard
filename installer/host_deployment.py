@@ -1,8 +1,8 @@
-"""Trusted Linux Installer for the physically isolated MCP Host.
+"""Trusted local Installer for the containerized MCP Host.
 
 No Docker access from Core/Manager. Host is created stopped with restart=no.
-A missing image, firewall privilege, or unsupported topology leaves Host
-unavailable without changing the existing Core/Manager deployment.
+A missing image or unsupported topology leaves Host unavailable without
+changing the existing Core/Manager deployment. No host firewall management.
 """
 import contextlib
 import fcntl
@@ -14,7 +14,7 @@ import tempfile
 import time
 import uuid
 
-from . import deployment_config as deployment, host_firewall as firewall, host_container as container
+from . import deployment_config as deployment, host_container as container
 from .host_contract import HOST_SERVICE, NETWORK
 
 InstallError = deployment.InstallError
@@ -138,9 +138,7 @@ def reconcile(root, compose_run):
         container.verify_local_daemon()
         host_directory(root)
         container.ensure_network(root, containers)
-        # Apply enforcement before any Host execution. Network joins themselves
-        # run no Host code. Only trusted, owned Core/Manager containers join.
-        firewall.apply()
+        # Only trusted, owned Core/Manager containers join this bridge.
         container.attach_peers(containers)
         compose_run("up", "--no-start", "--no-deps", "--no-build", "--pull", "never", HOST_SERVICE)
         containers = container.owned(root)
@@ -149,13 +147,11 @@ def reconcile(root, compose_run):
         container.verify_network(root, container.inspect("network", NETWORK), {r["Id"] for r in containers.values()})
         container.verify_peer_addresses(containers)
         fence(root, containers)
-        firewall.verify()
         started_id = row["Id"]
         container.docker("start", started_id)
         started = container.inspect("container", started_id)
         container.verify_container(started, pinned, root, running=True)
         container.verify_peer_addresses(container.owned(root))
-        firewall.verify()
         # Do not let the worker resume until the management plane is reachable
         # and the boot hold has prevented any automatic application launch.
         deadline = time.monotonic() + 15
@@ -190,8 +186,7 @@ def verify_running(root, containers):
     container.verify_container(row, container.image(), root, running=True)
     container.verify_peer_addresses(containers)
     container.verify_network(root, container.inspect("network", NETWORK), {r["Id"] for r in containers.values()})
-    firewall.verify()
-    return {**observation, "firewall": "verified"}
+    return observation
 
 
 def start(root, compose_run):
@@ -202,7 +197,7 @@ def start(root, compose_run):
         try:
             return verify_running(root, containers)
         except (InstallError, OSError, ValueError):
-            pass  # Reconcile stops it before any repair or firewall changes.
+            pass  # Reconcile stops it before any repair.
     set_desired(root, True)
     return reconcile(root, compose_run)
 
@@ -215,7 +210,7 @@ def status(root):
             return verify_running(root, containers)
         except (InstallError, OSError, ValueError):
             stop_for_reconcile(root)
-            raise InstallError("MCP Host stopped: isolation or managed startup verification failed") from None
+            raise InstallError("MCP Host stopped: container contract or managed startup verification failed") from None
     previous = last_observation(root)
     value = observe(root, "unavailable" if desired_running(root) else "stopped")
     # Fence a retained catalog even if the physical container already crashed.

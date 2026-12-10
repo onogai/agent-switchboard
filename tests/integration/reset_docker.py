@@ -2,7 +2,7 @@
 """Reset Docker resources on the dedicated disposable integration test VM.
 
 Never use this on a retained deployment. Keep images, build cache, host
-files, credentials and AppArmor configuration. No broad firewall flush.
+files, credentials, firewall and AppArmor configuration.
 """
 import os
 import subprocess
@@ -10,7 +10,7 @@ import sys
 
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from installer import host_container, host_firewall
+from installer import host_container
 
 
 def docker(*args):
@@ -33,18 +33,6 @@ def main():
         for resource in docker(*args):
             print("Reset:", *remove, resource, flush=True)
             docker(*remove, resource)
-    # Containers are gone before removing Host's own enforcement.
-    fw = host_firewall
-    for parents, chain in ((("FORWARD", "DOCKER-USER"), fw.FORWARD_CHAIN),
-                           (("INPUT",), fw.INPUT_CHAIN)):
-        if fw.iptables("-S", chain, check=False).returncode:
-            continue
-        jump = fw._jump(chain)
-        for parent in parents:
-            while fw.iptables("-C", parent, *jump, check=False).returncode == 0:
-                fw.iptables("-D", parent, *jump)
-        fw.iptables("-F", chain)
-        fw.iptables("-X", chain)
     if docker("ps", "-aq") or docker("volume", "ls", "-q") or docker("network", "ls", "-q", "--filter", "type=custom"):
         sys.exit("Disposable Docker reset incomplete")
     print("Disposable Docker reset complete; images and cache retained", flush=True)

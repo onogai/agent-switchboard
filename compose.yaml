@@ -68,7 +68,7 @@ services:
         protocol: tcp
 
   # Never included in the ordinary Core/Manager up. The trusted Linux Installer
-  # creates it stopped, verifies firewall and topology, then starts its ID.
+  # creates it stopped, verifies image and topology, then starts its ID.
   mcp_host:
     profiles: [host-managed]
     image: "${MCP_HOST_IMAGE:?Use ./switchboard}"

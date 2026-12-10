@@ -1,31 +1,21 @@
 # MCP Host deployment (MVP)
 
-**Implementation in progress. Do not deploy this branch to production.**
-See the independent Host revision 5 brief and the implementation report
-before accepting its security boundary.
+**Initial functional rollout: standard Docker container isolation only.**
+The additional LAN/peer traffic restrictions from the earlier brief are
+deferred. Install only reviewed code you trust. No installer sudo or system
+firewall changes; hosted MCPs may reach LAN, other reachable services and
+Core/Manager. The dedicated bridge is not a directional security boundary.
 
 ## Local prerequisites
 
 - Rootful local Linux Docker Engine, Compose v2, no Docker live-restore.
-  Run the Installer inside the Linux VM when using Lima; a remote Docker
-  socket on macOS cannot enforce the daemon host's firewall.
-- A non-root operator with Docker access and noninteractive host firewall
-  privileges (`sudo -n` for iptables). Enable kernel module
-  `br_netfilter` and
-  `net.bridge.bridge-nf-call-iptables=1`. The Installer checks prerequisites
-  and never changes global firewall/sysctl defaults.
-- Docker iptables backend with a DOCKER-USER hook. The Installer inserts
-  its own jump first in FORWARD, including when Tailscale precedes Docker.
-  Same-bridge forwarding must be verified by actual traffic tests.
+  Run as a non-root operator with Docker access. No sudo or special host
+  firewall prerequisites.
 - Reserved IPv4 subnet 10.253.240.0/28, bridge `sb-mcp-host` and network
   `switchboard-mcp-host`. If this overlaps an existing route/network,
   provisioning fails closed. IPv6 is disabled for this network/container.
-- Public HTTP(S) and explicitly configured public DNS 1.1.1.1/9.9.9.9.
-  Other outbound ports are not supported in this MVP. Public-numbered local routed prefixes
-  are snapshotted at reconciliation; new private add-on networks are already
-  covered by the fixed private ranges. Re-run local reconciliation if routing
-  or firewall configuration changes. Do not use a privileged firewall reload
-  that removes the owned rules while Host is running.
+- Public DNS defaults to 1.1.1.1/9.9.9.9. Network access is governed by
+  normal Docker networking and the operator's existing host/network policy.
 
 ## Pinned image and physical lifecycle
 
@@ -46,7 +36,7 @@ contains the commit; the Installer verifies the revision label and exact
 local immutable image ID before starting the container. A release must pin
 its published image digest; no release registry publication is done by
 this development branch. No GitHub token is passed to the Host build or
-runtime. Missing image or unsupported firewall leaves Core/Manager usable
+runtime. Missing image or unsupported Docker topology leaves Core/Manager usable
 and Host unavailable, with a diagnostic.
 
 ```sh
@@ -59,7 +49,7 @@ and Host unavailable, with a diagnostic.
 
 Physical start/stop/status and logical runtime activation are deliberately
 separate. Repeating explicit `host start` is a no-op if the current running
-container matches the verified image, topology, firewall and recorded Docker
+container matches the verified image, topology and recorded Docker
 container ID/start time. Otherwise the Installer stops and reconciles it.
 Ordinary Core `up` still fences/stops Host before changing trusted peers.
 State root layout:
@@ -74,7 +64,7 @@ State root layout:
 The normal Core Compose up targets Core and Manager only. Host is a
 profile-scoped, separately mounted infrastructure service. The Installer
 creates it stopped, attaches the owned trusted Core/Manager containers to
-the dedicated network, verifies container/image/network/firewall contracts,
+the dedicated network, verifies container/image/network contracts,
 and only then starts the verified ID. No Docker socket, Core state, secrets
 or published ports in the Host. No Docker privileges in application containers.
 
@@ -86,7 +76,7 @@ After a daemon/VM reboot or physical crash the Host does not autonomously
 start. Core/Manager retain their ordinary restart behavior.
 
 - For desired running Host: use `./switchboard up` or
-  `./switchboard host start` after the trusted Linux firewall is available.
+  `./switchboard host start` after the Docker daemon is available.
 - For deliberately stopped Host: `./switchboard up` preserves that choice;
   only an explicit `host start` changes it.
 - Every managed physical start begins passive, even if the previous runtime
@@ -103,37 +93,22 @@ start. Core/Manager retain their ordinary restart behavior.
   runtime. Only a trusted local observation can confirm the stop.
 
 This is deliberately not automatic Host startup after reboot. It trades a
-local reconciliation command for an enforceable fail-closed boundary, as
-permitted by revision 5. Real Docker daemon restart tests are mandatory before acceptance; do not
+local reconciliation command to preserve the managed boot observation and
+recovery protocol. Automatic restart redesign is deferred. Real Docker daemon restart tests are mandatory before acceptance; do not
 infer them from the Compose restart policy. Full VM reboot testing is outside
 MVP acceptance scope (2026-12-10). Boot safety behavior is unchanged.
 
-## Firewall ownership
+## Network trust boundary
 
-Installer owns `SB-MCP-HOST-FWD` at the head of FORWARD,
-`SB-MCP-HOST-IN` in INPUT. The fixed Host IP is 10.253.240.2;
-trusted peer IPs are .3 and .4. Only peer-initiated TCP management (8099)
-and reserved MCP ports (8100–8999) and corresponding established replies
-are permitted on the bridge. Host-initiated private/host/published/DNAT
-access is dropped. Routed public HTTP(S) and controlled DNS are allowed;
-unrelated traffic returns to existing policies. No flushing of Docker
-chains, moving foreign rules or modifying global firewall policies.
-
-Rule ordering, exact owned rules, topology, rootful Docker, disabled
-live-restore, container settings and pinned image must verify before start.
-If enforcement cannot be verified, Host stays stopped. `host status` and
-`doctor` stop an owned running Host whose enforcement fails verification.
-This is not a continuous defense against a trusted root operator changing
-firewall policy or Docker configuration outside Installer.
+The Installer manages only Docker resources and reads local routes to detect
+subnet conflicts. It does not configure or verify host iptables or sysctl
+settings. There are no published Host ports, Docker socket or Core state
+mounts in the Host; it runs non-root with all capabilities dropped. Core
+and Manager share a dedicated bridge with Host. Traffic initiated by hosted
+code toward peers or LAN is not blocked by Switchboard. Hosted MCPs share
+one container, so this is not a sandbox for malicious code.
 
 ## Integration tests
-
-`tests/integration/host_firewall.py` runs real traffic checks on a
-disposable Docker daemon, including same-bridge, private add-on, host and
-published ports, allowed inbound, public HTTPS, missing rules and recreation.
-The public Core PR workflow uses GitHub-hosted runners only. The test image
-is a small fixture, not the actual private MCP Host image. Never run on a
-production Docker daemon.
 
 `tests/integration/host_deployment.py` is the complementary real two-repo
 integration harness for a trusted disposable Lima VM and a local checkout
@@ -149,7 +124,7 @@ ready to discard them. Both self-hosted deployment integration workflows
 run `tests/integration/reset_docker.py` before their existing preflight.
 It requires explicit opt-in, the exact VM hostname, and a local rootful
 Docker socket. It removes all containers, volumes, user-defined networks
-and the two owned MCP Host firewall chains, retaining image/build caches,
+retaining image/build caches,
 host files, credentials and AppArmor profiles. Test state in host bind
 mounts is not deleted. Never register the same runner label on a retained
 or production VM. The existing test cleanup assertions remain in place;
