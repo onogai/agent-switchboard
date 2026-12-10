@@ -131,9 +131,10 @@ def state_settings(*, allow_legacy=False) -> dict[str, str]:
         raise InstallError("Invalid initialization marker")
     for filename in ("gateway.sqlite3", "admin.sqlite3"):
         deployment.private_file(data / filename)
-    activity = data / "activity.sqlite3"
-    if not allow_legacy or activity.exists() or activity.is_symlink():
-        deployment.private_file(activity)
+    for filename in ("activity.sqlite3", "host-operations.sqlite3"):
+        path = data / filename
+        if not allow_legacy or path.exists() or path.is_symlink():
+            deployment.private_file(path)
     return deployment.effective_settings(deployment.read_overrides(data))
 
 

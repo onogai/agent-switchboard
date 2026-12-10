@@ -285,10 +285,20 @@ class HostExecutor:
 
     async def run(self):
         """One worker; schedule separately from Gateway startup discovery."""
-        await self.recover_running()
-        while True:
-            op = await asyncio.to_thread(self.store.claim)
-            if op is None:
-                await asyncio.sleep(1)
-            else:
-                await self.execute(op)
+        with self.store.worker_lock():
+            await asyncio.to_thread(self.store.validate)
+            await self.recover_running()
+            while True:
+                op = await asyncio.to_thread(self.store.claim)
+                if op is None:
+                    await asyncio.sleep(1)
+                else:
+                    await self.execute(op)
+
+    async def run_isolated(self):
+        """An unavailable Host management plane must not take down Gateway."""
+        try:
+            await self.run()
+        except Exception:
+            log.exception("MCP Host operation worker stopped; inspect trusted operation journal")
+

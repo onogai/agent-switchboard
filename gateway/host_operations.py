@@ -6,6 +6,7 @@ as a control MCP tool. Registry's deployment marker, not this journal, decides
 whether a cutover committed.
 """
 from contextlib import closing, contextmanager
+import fcntl
 import hashlib
 import json
 import os
@@ -75,6 +76,34 @@ class OperationStore:
                 );
                 CREATE UNIQUE INDEX host_one_running ON operations(status) WHERE status='running';
             """)
+
+    @classmethod
+    def for_registry(cls, registry):
+        return cls(registry.path.with_name("host-operations.sqlite3"))
+
+    def validate(self):
+        with closing(self.connect()) as db:
+            if [tuple(row) for row in db.execute("PRAGMA quick_check")] != [("ok",)]:
+                raise OperationError("Host operation database integrity check failed")
+            row = db.execute("SELECT id,enabled FROM runtime WHERE id=1").fetchone()
+            if row is None or row["enabled"] not in (0, 1):
+                raise OperationError("Invalid Host runtime intent")
+            db.execute("SELECT id,recipe FROM recipes LIMIT 0")
+            db.execute("SELECT id,revision,installed,enabled FROM installations LIMIT 0")
+            db.execute("SELECT id,target,action,expected_revision,snapshot,digest,status,phase,"
+                       "decided_by,outcome FROM operations LIMIT 0")
+
+    @contextmanager
+    def worker_lock(self):
+        # Lifetime lock, not held by request producers. Only a Gateway worker
+        # can recover interrupted operations; a second cannot recover live work.
+        fd = os.open(self.path.with_name("host-worker.lock"),
+                     os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+        finally:
+            os.close(fd)
 
     def connect(self):
         info = self.path.lstat()

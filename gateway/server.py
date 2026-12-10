@@ -10,6 +10,8 @@ from starlette.responses import RedirectResponse, JSONResponse
 from starlette.routing import Mount, Route
 
 from gateway.discovery_loop import refresh_loop
+from gateway.host_executor import HostExecutor
+from gateway.host_operations import OperationStore
 from gateway.profile_dispatch import ProfileDispatcher
 from gateway.ingress import IngressMiddleware
 from gateway.private_mcp import build_private_app
@@ -35,6 +37,9 @@ async def lifespan(_app):
     # because Core restarted; only new/changed sources need initial discovery.
     await registry.refresh_on_startup()
     refresh_task = asyncio.create_task(refresh_loop(registry))
+    host_store = OperationStore.for_registry(registry)
+    host_task = (asyncio.create_task(HostExecutor(registry, host_store).run_isolated())
+                 if host_store.path.exists() else None)
     # Starlette does not start the lifespans of mounted sub-applications.
     async with AsyncExitStack() as stack:
         if oauth is not None:
@@ -46,11 +51,10 @@ async def lifespan(_app):
         finally:
             if oauth is not None:
                 await profile_dispatch.shutdown()
-            refresh_task.cancel()
-            try:
-                await refresh_task
-            except asyncio.CancelledError:
-                pass
+            tasks = [refresh_task] + ([host_task] if host_task is not None else [])
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def health(_request):

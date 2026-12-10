@@ -48,7 +48,7 @@ class InstallTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def provision_fixture(self, pin=None):
-        for name in ("gateway.sqlite3", "admin.sqlite3", "activity.sqlite3"):
+        for name in ("gateway.sqlite3", "admin.sqlite3", "activity.sqlite3", "host-operations.sqlite3"):
             path = self.data / name
             path.touch()
             path.chmod(0o600)

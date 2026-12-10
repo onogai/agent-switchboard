@@ -7,6 +7,8 @@ from pathlib import Path
 
 from gateway.master_key import MasterKeyError, resolve_key
 from gateway.registry import Registry, RegistryError
+from gateway.host_operations import OperationStore
+from gateway.host_deployments import all_deployments
 from . import auth
 
 
@@ -21,25 +23,45 @@ def validate_secrets():
 
 def validate():
     validate_secrets()
-    Registry().validate()
+    registry = Registry()
+    registry.validate()
+    OperationStore.for_registry(registry).validate()
     auth.validate()
 
 
 def check_upgrade():
     validate_secrets()
     auth.validate()
-    return Registry().upgrade_required()
+    registry = Registry()
+    required = registry.upgrade_required()
+    store = OperationStore.for_registry(registry)
+    if store.path.exists() or store.path.is_symlink():
+        store.validate()
+        return required
+    if not required and all_deployments(registry._connect):
+        raise ValueError("Host operation journal is missing; inspect retained state")
+    return True
 
 
 def upgrade():
     validate_secrets()
     auth.validate()
-    Registry().upgrade()
+    registry = Registry()
+    registry.upgrade()
+    store = OperationStore.for_registry(registry)
+    if not store.path.exists() and not store.path.is_symlink():
+        if all_deployments(registry._connect):
+            raise ValueError("Host operation journal is missing; inspect retained state")
+        store.provision()
+    store.validate()
 
 
 def initialize(pin=None):
     validate_secrets()
-    Registry.provision(Path(os.environ["GATEWAY_DB_PATH"]))
+    registry = Registry.provision(Path(os.environ["GATEWAY_DB_PATH"]))
+    store = OperationStore.for_registry(registry)
+    store.provision()
+    store.validate()
     auth.initialize()
     if pin is not None:
         auth.set_pin(pin, os.environ['ADMIN_PIN_PEPPER'], expected=(False, 0))

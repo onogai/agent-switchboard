@@ -42,6 +42,26 @@ class PersistentStateTests(unittest.TestCase):
             provision.initialize()
         provision.validate()
 
+    def test_host_journal_provision_upgrade_and_no_reseed(self):
+        from gateway.host_operations import OperationStore
+        from gateway.host_deployments import reserve
+        provision.initialize()
+        registry = Registry()
+        store = OperationStore.for_registry(registry)
+        self.assertFalse(store.runtime_enabled())
+        self.assertEqual(0o600, store.path.stat().st_mode & 0o777)
+        store.path.unlink()
+        self.assertTrue(provision.check_upgrade())
+        provision.upgrade()
+        self.assertFalse(provision.check_upgrade())
+        reserve(registry._connect, "example", "/mcp")
+        store.path.unlink()
+        with self.assertRaises(ValueError):
+            provision.check_upgrade()
+        with self.assertRaises(ValueError):
+            provision.upgrade()
+        self.assertFalse(store.path.exists())
+
     def test_optional_initial_pin(self):
         provision.initialize("123456")
         self.assertEqual((True, 1), auth.security_state())
