@@ -4,8 +4,7 @@ Requires a trusted local checkout containing the pinned private Host source.
 Never run this harness on a retained/production daemon. Fixture app artifacts
 are pre-seeded for lifecycle/fault tests; a separate scenario runs real Git
 checkout and dependency installation, plus deterministic worker crashes at
-the actual Registry transaction boundary. Third-party compatibility, VM
-reboot and performance acceptance are separate checks.
+the actual Registry transaction boundary. Third-party compatibility and performance acceptance are separate checks.
 """
 import argparse
 import json

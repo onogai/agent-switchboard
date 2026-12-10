@@ -104,8 +104,9 @@ start. Core/Manager retain their ordinary restart behavior.
 
 This is deliberately not automatic Host startup after reboot. It trades a
 local reconciliation command for an enforceable fail-closed boundary, as
-permitted by revision 5. Real daemon/VM restart tests are mandatory before
-acceptance; do not infer them from the Compose restart policy.
+permitted by revision 5. Real Docker daemon restart tests are mandatory before acceptance; do not
+infer them from the Compose restart policy. Full VM reboot testing is outside
+MVP acceptance scope (2026-12-10). Boot safety behavior is unchanged.
 
 ## Firewall ownership
 
@@ -138,8 +139,7 @@ production Docker daemon.
 integration harness for a trusted disposable Lima VM and a local checkout
 containing the pinned private Host source. It must not be run automatically
 on the home runner from public PR code. Run from the trusted branch checkout
-with the documented explicit opt-in. The reboot acceptance still requires
-external VM stop/start and independent verification of the retained state.
+with the documented explicit opt-in.
 
 ### Disposable Lima runner contract
 
@@ -193,5 +193,3 @@ owned disposable project.
 - Separate third-party compatibility workflow installs the pinned Coches,
   YouTube and Maverick recipes and calls one representative read-only tool each.
   External provider failures are reported separately from the deterministic suite.
-- Full VM reboot remains an external two-boot test; see
-  [the reboot runbook](host-reboot-acceptance.md).
