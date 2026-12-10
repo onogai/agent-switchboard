@@ -51,14 +51,22 @@ state.write_json_atomic(installations.prepared_path(recipe["id"], value["version
 CALL = """
 import asyncio, json, sys
 from fastmcp import Client
+from fastmcp.exceptions import ToolError
 from fastmcp.client.transports import StreamableHttpTransport
 from gateway.registry import Registry
 
 async def main():
     headers = {"Authorization": "Bearer " + Registry().private_profile_token("unattended")}
     async with Client(StreamableHttpTransport("http://127.0.0.1:8767/mcp", headers=headers), timeout=15) as client:
-        result = await client.call_tool(sys.argv[1] + "_increment", {})
-        print(json.dumps(result.content[0].text))
+        try:
+            result = await client.call_tool(sys.argv[1] + "_increment", {})
+        except ToolError:
+            if len(sys.argv) != 3 or sys.argv[2] != "denied":
+                raise
+            print(json.dumps("denied"))
+        else:
+            assert len(sys.argv) == 2, "Gated tool executed"
+            print(json.dumps(result.content[0].text))
 
 asyncio.run(main())
 """
@@ -95,12 +103,25 @@ def wait_for(predicate, seconds=100):
     raise AssertionError("Trusted operation or runtime transition did not complete")
 
 
-def wait_operation(id):
+def wait_operation(id, expected="succeeded"):
     def done():
         op = manage("inspect", id)
-        if op["status"] in ("failed", "cancelled", "rejected"):
-            raise AssertionError(op["outcome"])
-        return op if op["status"] == "succeeded" else None
+        if op["status"] == expected:
+            return op
+        if op["status"] in ("succeeded", "failed", "cancelled", "rejected", "deferred"):
+            raise AssertionError(f"Expected {expected}: {op['status']} {op['outcome']}")
+        return None
+    return wait_for(done)
+
+
+def lifecycle(action, target=None):
+    args = ("lifecycle", action) if target is None else ("lifecycle", action, target)
+    request = manage(*args)
+    def done():
+        row = next(r for r in manage("runtime-status")["requests"] if r["id"] == request["id"])
+        if row["status"] in ("failed", "cancelled"):
+            raise AssertionError(row["outcome"])
+        return row if row["status"] == "succeeded" else None
     return wait_for(done)
 
 
@@ -108,9 +129,9 @@ def runtime(phase):
     return wait_for(lambda: (s if (s := manage("runtime-status"))["observed"]["phase"] == phase else None))
 
 
-def request_version(target, label, transport, action):
+def request_version(target, label, transport, action, *, expected="succeeded", broken=False):
     recipe = {"repository": "https://github.com/example/fixture.git",
-              "commit": ("a" if label == "v1" else "b")*40,
+              "commit": chr(ord("a") + int(label[1:]) - 1)*40,
               "recipe": "python-project", "transport": transport,
               "command": ["python", "${APP_DIR}/fixture.py"],
               "env": {"FIXTURE_TRANSPORT": "stdio" if transport == "stdio" else "streamable-http",
@@ -124,9 +145,9 @@ def request_version(target, label, transport, action):
     # No public provider network/build is substituted for acceptance evidence.
     command("docker", "exec", "-i", container(HOST_SERVICE), "python", "-c", SEED,
             input_text=json.dumps({"recipe": snapshot["recipe"], "version": request["id"],
-                                   "port": port, "fixture": FIXTURE}))
+                                   "port": port, "fixture": "raise RuntimeError('fixture candidate fails')\n" if broken else FIXTURE}))
     manage("approve", request["id"], "--digest", request["digest"])
-    return wait_operation(request["id"])
+    return wait_operation(request["id"], expected)
 
 
 def grant(target):
@@ -137,6 +158,73 @@ def call_tool(target, expected):
     value = command("docker", "exec", container("mcp"), "python", "-c", CALL, target)
     require(json.loads(value.stdout) == expected, "Unexpected actual Gateway MCP result")
     print("PASS: real Gateway dispatch " + target + " -> " + expected, flush=True)
+
+
+def denied(target):
+    row = manage("inspect-installation", target)
+    require(row["deployment"]["gate_closed"] == 1, "Unavailable source gate open")
+    value = command("docker", "exec", container("mcp"), "python", "-c", CALL, target, "denied")
+    require(json.loads(value.stdout) == "denied", "Gated call was not denied")
+    print("PASS: real Gateway dispatch blocked for " + target, flush=True)
+
+
+def logical_lifecycle():
+    target = "httpfixture"
+    old = manage("inspect-installation", target)
+    lifecycle("stop", target)
+    denied(target)
+    call_tool("stdiofixture", "v1:4")
+    deferred = request_version(target, "v3", "http", "update", expected="deferred")
+    staged = manage("inspect-installation", target)
+    require(staged["deployment"]["committed_version"] == old["deployment"]["committed_version"],
+            "Deferred candidate replaced authoritative version")
+    require(staged["installation"]["deferred_operation"] == deferred["id"], "Deferred request missing")
+    denied(target)
+    lifecycle("start", target)
+    wait_operation(deferred["id"])
+    call_tool(target, "v3:4")
+    lifecycle("restart", target)
+    call_tool(target, "v3:5")
+    lifecycle("stop", "stdiofixture")
+    lifecycle("disable")
+    runtime("passive")
+    denied(target)
+    denied("stdiofixture")
+    lifecycle("enable")
+    runtime("active")
+    call_tool(target, "v3:6")
+    denied("stdiofixture")
+    require(not manage("inspect-installation", "stdiofixture")["installation"]["enabled"],
+            "Global activation changed individual stop intent")
+    lifecycle("start", "stdiofixture")
+    call_tool("stdiofixture", "v1:5")
+    print("PASS: individual stop/start/restart, deferred update and global activation intent", flush=True)
+
+    old = manage("inspect-installation", target)
+    failed = request_version(target, "v4", "http", "update", expected="failed", broken=True)
+    require("previous deployment restored and verified" in failed["outcome"],
+            "Candidate failure did not verify rollback: " + str(failed["outcome"]))
+    restored = manage("inspect-installation", target)
+    for field in ("committed_version", "committed_operation", "committed_generation"):
+        require(restored["deployment"][field] == old["deployment"][field],
+                "Rollback changed authoritative marker: " + field)
+    require(restored["endpoint"] == old["endpoint"], "Rollback changed endpoint")
+    call_tool(target, "v3:7")
+    call_tool("stdiofixture", "v1:6")
+    print("PASS: failed candidate rolled back to authoritative version with state and grants", flush=True)
+
+    request = manage("request", "uninstall", target)
+    manage("approve", request["id"], "--digest", request["digest"])
+    wait_operation(request["id"])
+    removed = manage("inspect-installation", target)
+    require(not removed["installation"]["installed"] and removed["deployment"]["committed_version"] is None,
+            "Uninstall did not commit removal")
+    denied(target)
+    request_version(target, "v5", "http", "install")
+    require(manage("inspect-installation", target)["endpoint"] == old["endpoint"],
+            "Reinstall changed endpoint")
+    call_tool(target, "v5:8")
+    print("PASS: uninstall/reinstall retained data, endpoint and grants", flush=True)
 
 
 def network_checks():
@@ -226,12 +314,13 @@ def main():
             call_tool("httpfixture", "v2:3")
             call_tool("stdiofixture", "v1:3")
             network_checks()
+            logical_lifecycle()
             if args.restart_docker:
                 daemon_restart()
                 core.start_services()
                 runtime("active")
                 wait_gate("httpfixture")
-                call_tool("httpfixture", "v2:4")
+                call_tool("httpfixture", "v5:9")
                 physical_stop()
                 daemon_restart()
                 core.start_services()
