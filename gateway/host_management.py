@@ -115,6 +115,7 @@ class HostManagement:
             result.append({"installation": record, "deployment": state,
                            "commit": recipe["commit"] if recipe else None,
                            "endpoint": source.get("url"),
+                           "source_enabled": bool(source["enabled"]) if "enabled" in source else None,
                            "source_status": source.get("status"),
                            "last_discovery": source.get("catalog_checked_at")})
         return result

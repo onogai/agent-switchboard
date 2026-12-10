@@ -1,8 +1,10 @@
 """Per-source Gateway admission and bounded drain for owned Host deployments.
 
 Only the Gateway process owns admission. Its operation executor must close
-the durable Registry gate through begin(), before waiting for drain or
-changing the runtime endpoint. Non-Host sources do not use these locks.
+the durable Registry gate through begin_cutover(), before waiting for drain or
+changing the runtime endpoint. Installer physical transitions additionally
+advance the durable Registry fence generation, even for closed gates; they
+cannot take these process-local locks. Non-Host sources do not use them.
 """
 import asyncio
 from contextlib import asynccontextmanager

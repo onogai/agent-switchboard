@@ -24,7 +24,7 @@ def register_host_tools(server, registry):
         return await asyncio.to_thread(service.delete_recipe, recipe_id)
 
     async def host_installed() -> dict:
-        """List trusted installation records and Registry deployment state."""
+        """List committed installations, deferred candidates and separate Registry policy/gate state."""
         return {"installations": await asyncio.to_thread(service.installed)}
 
     async def host_operations(limit: int = 20) -> dict:
@@ -42,11 +42,11 @@ def register_host_tools(server, registry):
         return await asyncio.to_thread(service.create_request, action, target, recipe_id)
 
     async def host_runtime_status() -> dict:
-        """Read trusted activation intent and actual Host management/process observation."""
+        """Read logical activation intent, last physical observation and current backend reachability/process status separately."""
         return await service.runtime_status()
 
     async def host_inspect_installation(target: str) -> dict:
-        """Inspect the installed version, Git commit, Registry gate and last discovery."""
+        """Inspect committed version, deferred candidate, Git commit, source policy, deployment gate and last catalog discovery."""
         return await asyncio.to_thread(service.inspect_installation, target)
 
     async def host_logs(target: str) -> dict:

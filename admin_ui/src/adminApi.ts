@@ -195,12 +195,13 @@ export type HostOperation = {
 export type HostInstallation = {
   installation: { id: string; revision: number; installed: number; enabled: number; deferred_operation: string | null }
   deployment: { port: number; http_path: string; committed_version: string | null; gate_closed: number } | null
-  commit: string | null; endpoint: string | null; source_status: string | null; last_discovery: string | null
+  commit: string | null; endpoint: string | null; source_enabled: boolean | null; source_status: string | null; last_discovery: string | null
 }
 export type HostLifecycleAction = 'enable' | 'disable' | 'start' | 'stop' | 'restart'
 export type HostLifecycleRequest = { id: string; action: HostLifecycleAction; target: string | null; status: string; outcome: string | null }
 export type HostRuntimeStatus = {
   activation_requested: boolean
+  physical_execution_permitted?: boolean
   physical?: { desired_running: boolean | null; observed: string; observed_at: number | null } | null
   observed: { phase: string; reachable: boolean; busy?: boolean; processes: { id: string; status: string; pid: number | null }[] }
   requests: HostLifecycleRequest[]

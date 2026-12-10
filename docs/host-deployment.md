@@ -58,7 +58,11 @@ and Host unavailable, with a diagnostic.
 ```
 
 Physical start/stop/status and logical runtime activation are deliberately
-separate. State root layout:
+separate. Repeating explicit `host start` is a no-op if the current running
+container matches the verified image, topology, firewall and recorded Docker
+container ID/start time. Otherwise the Installer stops and reconciles it.
+Ordinary Core `up` still fences/stops Host before changing trusted peers.
+State root layout:
 
 - `core/`: existing trusted Core/Manager bind mount including operation
   journal and the Installer's last physical observation.
@@ -87,7 +91,11 @@ start. Core/Manager retain their ordinary restart behavior.
   only an explicit `host start` changes it.
 - Every managed physical start begins passive, even if the previous runtime
   was active. Installer verifies passive startup and writes a new trusted
-  boot observation. The existing Gateway worker fences old admissions,
+  boot observation, including the inspected container ID/start timestamp.
+  Physical fencing closes owned gates and advances the Registry deployment
+  fence generation in one transaction, even for already closed gates. This
+  invalidates stale catalog publication or gate opening from the previous
+  boot without rewriting committed markers. The existing Gateway worker fences old admissions,
   recovers interrupted work by Registry marker, selects authoritative
   versions and restores persistent logical activation intent before opening
   eligible gates. No dependency replay and no second worker.

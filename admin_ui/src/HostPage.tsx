@@ -7,6 +7,7 @@ import {
 import { adminApi, type HostOperation } from './adminApi'
 import { HostRecipesPanel } from './HostRecipesPanel'
 import { HostInstalledPanel } from './HostInstalledPanel'
+import { hostActionLabel, hostOperationLabel, hostPhaseLabel } from './hostLabels'
 
 export function HostPage({ pinRequired }: { pinRequired: boolean }) {
   const client = useQueryClient()
@@ -62,10 +63,10 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
       <Card><CardContent>
         <Typography variant="h6">Operation requests</Typography>
         {(operations.data?.operations || []).map(op => <Stack key={op.id} spacing={1} direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} sx={{ py: 1 }}>
-          <Typography sx={{ flex: 1 }}>{op.action} · {op.target}</Typography>
-          <Chip size="small" label={op.deployment_committed ? 'Committed' : op.status} />
-          {op.current_deployment_gate === 'closed' && <Chip size="small" label="Deployment gated" />}
-          <Typography variant="body2" color="text.secondary">{op.phase}</Typography>
+          <Typography sx={{ flex: 1 }}>{hostActionLabel(op.action)} · {op.target}</Typography>
+          <Chip size="small" label={hostOperationLabel(op)} />
+          {op.action !== 'uninstall' && op.current_deployment_gate === 'closed' && <Chip size="small" label="Deployment gated" />}
+          <Typography variant="body2" color="text.secondary">{hostPhaseLabel(op.phase)}</Typography>
           <Button onClick={() => { decision.reset(); setReview(op) }}>Inspect request</Button>
         </Stack>)}
         {!operations.data?.operations.length && <Typography color="text.secondary">No operation requests.</Typography>}
@@ -76,9 +77,9 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
         <DialogTitle>Review immutable operation</DialogTitle>
         <DialogContent>
           <Stack spacing={2}>
-            <Typography>{review.action} · {review.target} · {review.deployment_committed ? 'Committed' : review.status}</Typography>
+            <Typography>{hostActionLabel(review.action)} · {review.target} · {hostOperationLabel(review)}</Typography>
             <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>Digest: {review.digest}</Typography>
-            {review.current_deployment_gate === 'closed' && <Alert severity="warning">Deployment committed; Registry gate closed. This does not establish MCP readiness.</Alert>}
+            {review.action !== 'uninstall' && review.current_deployment_gate === 'closed' && <Alert severity="warning">Deployment committed; Registry gate closed. This does not establish MCP readiness.</Alert>}
             {review.outcome && <Alert severity="info">{review.outcome}</Alert>}
             {review.status === 'pending' && <Alert severity="warning">Review the exact commit, commands, environment and warnings. Approval authorizes this snapshot only.</Alert>}
             {Array.isArray(review.snapshot.plan?.warnings) && review.snapshot.plan.warnings.map((warning, index) =>

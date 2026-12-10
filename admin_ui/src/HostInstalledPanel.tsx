@@ -5,6 +5,7 @@ import {
   DialogTitle, Stack, Typography,
 } from '@mui/material'
 import { adminApi, type HostInstallation, type HostLifecycleAction } from './adminApi'
+import { hostActionLabel, hostProcessLabel, hostRequestLabel, hostRuntimeLabel } from './hostLabels'
 
 export function HostInstalledPanel({ rows, onOperation }: {
   rows: HostInstallation[]; onOperation: (action: 'update' | 'uninstall', id: string) => void
@@ -38,7 +39,7 @@ export function HostInstalledPanel({ rows, onOperation }: {
     <Card><CardContent>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
         <Typography variant="h6" sx={{ flex: 1 }}>Runtime</Typography>
-        <Chip label={status?.observed.phase || 'unavailable'} color={unavailable ? 'default' : status?.observed.phase === 'active' ? 'success' : 'default'} />
+        <Chip label={hostRuntimeLabel(status?.observed.phase || 'unavailable')} color={unavailable ? 'default' : status?.observed.phase === 'active' ? 'success' : 'default'} />
         {status && <Chip variant="outlined" label={status.activation_requested ? 'Activation requested' : 'Deactivation requested'} />}
         <Button onClick={() => request('enable')} disabled={(unavailable && !confirmedStopped) || pending(null) || mutate.isPending}>Enable runtime</Button>
         <Button color="error" onClick={() => request('disable')} disabled={!status || disablePending || mutate.isPending}>Disable runtime</Button>
@@ -49,11 +50,11 @@ export function HostInstalledPanel({ rows, onOperation }: {
       {busy && <Typography color="text.secondary">Backend work in progress.</Typography>}
       {runtime.error && <Alert severity="error">{runtime.error.message}</Alert>}
       {status?.requests.slice(0, 3).map(r => <Typography key={r.id} variant="body2" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
-        {r.action}{r.target ? ' · ' + r.target : ''} · {r.status}{r.outcome ? ' · ' + r.outcome : ''}
+        {hostActionLabel(r.action)}{r.target ? ' · ' + r.target : ''} · {hostRequestLabel(r.status)}{r.outcome ? ' · ' + r.outcome : ''}
       </Typography>)}
     </CardContent></Card>
     <Card><CardContent>
-      <Typography variant="h6">Installed MCPs</Typography>
+      <Typography variant="h6">Installed MCPs and deferred candidates</Typography>
       {rows.filter(row => row.installation.installed || row.installation.deferred_operation).map(row => {
         const { installation, deployment } = row
         const process = status?.observed.processes.find(p => p.id === installation.id)
@@ -62,11 +63,12 @@ export function HostInstalledPanel({ rows, onOperation }: {
             <Typography fontWeight={600}>{installation.id}</Typography>
             {installation.deferred_operation && <Chip size="small" label="Deferred candidate" />}
             <Chip size="small" label={installation.enabled ? 'Activation requested' : 'Deactivation requested'} />
-            <Chip size="small" label={process?.status || 'unknown'} />
+            <Chip size="small" label={hostProcessLabel(process?.status || 'unknown')} />
             <Chip size="small" label={!deployment ? 'No deployment' : deployment.gate_closed ? 'Deployment gated' : 'Deployment gate open'} />
+            {row.source_enabled !== null && <Chip size="small" variant="outlined" label={row.source_enabled ? 'Registry source enabled' : 'Registry source disabled'} />}
           </Stack>
           <Typography variant="body2" sx={{ mt: .5, overflowWrap: 'anywhere' }}>{row.commit || ''} · {row.endpoint || ''}</Typography>
-          <Typography variant="caption" color="text.secondary">Registry observation: {row.source_status || 'unknown'} · Last discovery: {row.last_discovery || '—'}</Typography>
+          <Typography variant="caption" color="text.secondary">Registry observation: {row.source_status || 'unknown'} · Last catalog discovery: {row.last_discovery || '—'}</Typography>
           <Stack direction="row" spacing={.5} useFlexGap flexWrap="wrap">
             <Button size="small" onClick={() => request('start', installation.id)} disabled={(unavailable && !confirmedStopped) || pending(installation.id) || pending(null)}>Start</Button>
             <Button size="small" onClick={() => request('stop', installation.id)} disabled={pending(installation.id) || pending(null)}>Stop</Button>
@@ -78,12 +80,12 @@ export function HostInstalledPanel({ rows, onOperation }: {
           </Stack>
         </Box>
       })}
-      {!rows.some(row => row.installation.installed || row.installation.deferred_operation) && <Typography color="text.secondary">No installed MCPs.</Typography>}
+      {!rows.some(row => row.installation.installed || row.installation.deferred_operation) && <Typography color="text.secondary">No installed MCPs or deferred candidates.</Typography>}
     </CardContent></Card>
     <Dialog open={confirmation !== null} onClose={() => !mutate.isPending && setConfirmation(null)}>
       <DialogTitle>Confirm lifecycle request</DialogTitle>
       <DialogContent>
-        <Typography>{confirmation?.action} {confirmation?.target || 'runtime'}</Typography>
+        <Typography>{confirmation && hostActionLabel(confirmation.action)} {confirmation?.target || ''}</Typography>
         <Typography variant="body2" color="text.secondary">The Gateway worker executes this request. It does not change the Docker container lifecycle.</Typography>
         {mutate.error && <Alert severity="error">{mutate.error.message}</Alert>}
       </DialogContent>
