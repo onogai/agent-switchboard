@@ -165,7 +165,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T
 }
 
-async function mutate<T>(path: string, method: 'POST' | 'PUT', body: object): Promise<T> {
+async function mutate<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body: object): Promise<T> {
   if (!csrf) csrf = (await request<AdminSession>('/session')).csrf_token
   const send = () => request<T>(path, {
     method,
@@ -185,7 +185,26 @@ async function mutate<T>(path: string, method: 'POST' | 'PUT', body: object): Pr
 
 const toolPath = (id: string) => id.split('/').map(encodeURIComponent).join('/')
 
+export type HostRecipe = Record<string, unknown>
+export type HostOperation = {
+  id: string; target: string; action: string; status: string; phase: string
+  digest: string; outcome: string | null; decided_by: string | null
+  snapshot: { recipe: HostRecipe | null; plan: Record<string, unknown>; expected_revision: number }
+}
+export type HostInstallation = {
+  installation: { id: string; revision: number; installed: number; enabled: number }
+  deployment: { port: number; http_path: string; committed_version: string | null; gate_closed: number } | null
+}
+
 export const adminApi = {
+  hostRecipes: () => request<{ recipes: Record<string, HostRecipe> }>('/host/recipes'),
+  hostRecipePut: (id: string, value: HostRecipe) => mutate<HostRecipe>('/host/recipes/' + encodeURIComponent(id), 'PUT', value),
+  hostRecipeDelete: (id: string) => mutate<{ deleted: string }>('/host/recipes/' + encodeURIComponent(id), 'DELETE', {}),
+  hostInstalled: () => request<{ installations: HostInstallation[] }>('/host/installed'),
+  hostOperations: () => request<{ operations: HostOperation[] }>('/host/operations'),
+  hostRequest: (value: { action: string; target: string; recipe_id?: string }) => mutate<HostOperation>('/host/operations', 'POST', value),
+  hostDecision: (operation: HostOperation, approve: boolean) => mutate<HostOperation>(
+    '/host/operations/' + encodeURIComponent(operation.id) + '/decision', 'POST', { digest: operation.digest, approve }),
   session: () => request<AdminSession>('/session'),
   addonPanels: () => request<{ panels: AddonPanel[] }>('/addon-ui'),
   login: (pin: string) => mutate<AdminSession>('/login', 'POST', { pin }),
