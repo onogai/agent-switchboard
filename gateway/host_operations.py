@@ -1,0 +1,245 @@
+"""Trusted MCP Host request journal.
+
+Internal persistence only. Manager must authenticate a current PIN session and
+CSRF (or use the trusted local CLI) before invoking decide(). Never expose it
+as a control MCP tool. Registry's deployment marker, not this journal, decides
+whether a cutover committed.
+"""
+from contextlib import closing, contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import uuid
+
+
+class OperationError(ValueError):
+    pass
+
+
+def _id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9]{0,31}", value):
+        raise OperationError("Invalid MCP Host identity")
+    return value
+
+
+def _json(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _digest(snapshot):
+    return hashlib.sha256(snapshot.encode()).hexdigest()
+
+
+class OperationStore:
+    """One durable queue shared by trusted UI, CLI and agent request producers."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def provision(self):
+        fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        with closing(self.connect()) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                CREATE TABLE runtime (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+                );
+                INSERT INTO runtime VALUES(1,0);
+                CREATE TABLE recipes (
+                    id TEXT PRIMARY KEY, recipe TEXT NOT NULL
+                );
+                CREATE TABLE installations (
+                    id TEXT PRIMARY KEY,
+                    revision INTEGER NOT NULL DEFAULT 0,
+                    installed INTEGER NOT NULL DEFAULT 0 CHECK(installed IN (0,1))
+                );
+                CREATE TABLE operations (
+                    id TEXT PRIMARY KEY,
+                    target TEXT NOT NULL REFERENCES installations(id),
+                    action TEXT NOT NULL CHECK(action IN ('install','update','uninstall')),
+                    expected_revision INTEGER NOT NULL,
+                    snapshot TEXT NOT NULL,
+                    digest TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN
+                        ('pending','approved','rejected','running','succeeded','failed','cancelled')),
+                    phase TEXT NOT NULL,
+                    decided_by TEXT,
+                    outcome TEXT
+                );
+                CREATE UNIQUE INDEX host_one_running ON operations(status) WHERE status='running';
+            """)
+
+    def connect(self):
+        info = self.path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600):
+            raise OperationError("Host operation database must be owner-private (0600)")
+        db = sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=10000")
+        return db
+
+    @contextmanager
+    def write(self):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+
+    def put_recipe(self, recipe_id, recipe):
+        """Store a recipe; full recipe validation is required by the service."""
+        _id(recipe_id)
+        if not isinstance(recipe, dict):
+            raise OperationError("Recipe must be a JSON object")
+        with self.write() as db:
+            db.execute("INSERT INTO recipes VALUES(?,?) ON CONFLICT(id) DO UPDATE SET recipe=excluded.recipe",
+                       (recipe_id, _json(recipe)))
+
+    def delete_recipe(self, recipe_id):
+        with self.write() as db:
+            db.execute("DELETE FROM recipes WHERE id=?", (_id(recipe_id),))
+
+    def recipes(self):
+        with closing(self.connect()) as db:
+            return {r["id"]: json.loads(r["recipe"]) for r in db.execute("SELECT * FROM recipes ORDER BY id")}
+
+    @staticmethod
+    def _active(db):
+        return bool(db.execute("SELECT enabled FROM runtime WHERE id=1").fetchone()[0])
+
+    def set_runtime(self, enabled):
+        if type(enabled) is not bool:
+            raise OperationError("Expected boolean activation intent")
+        with self.write() as db:
+            db.execute("UPDATE runtime SET enabled=? WHERE id=1", (enabled,))
+            if not enabled:
+                # A queued approval is not permission to resume after re-enable.
+                db.execute("UPDATE operations SET status='cancelled',phase='finished',"
+                           "outcome='Runtime disabled before execution' "
+                           "WHERE status='approved' AND action IN ('install','update')")
+
+    def runtime_enabled(self):
+        with closing(self.connect()) as db:
+            return self._active(db)
+
+    @staticmethod
+    def _operation(db, operation_id):
+        row = db.execute("SELECT * FROM operations WHERE id=?", (operation_id,)).fetchone()
+        if row is None:
+            raise OperationError("Unknown Host operation")
+        return row
+
+    @staticmethod
+    def _public(row):
+        return {**dict(row), "snapshot": json.loads(row["snapshot"])}
+
+    def get(self, operation_id):
+        with closing(self.connect()) as db:
+            return self._public(self._operation(db, operation_id))
+
+    def prepare(self, action, target, recipe_id=None):
+        """Reserve a stable logical ID and snapshot the exact requested recipe.
+
+        Registry separately reserves ownership and a port before backend execution.
+        The service validates the full snapshot before displaying/authorizing it.
+        """
+        _id(target)
+        if action not in ("install", "update", "uninstall"):
+            raise OperationError("Unsupported Host operation")
+        with self.write() as db:
+            if action != "uninstall" and not self._active(db):
+                raise OperationError("Host runtime is passive or disabling")
+            db.execute("INSERT OR IGNORE INTO installations(id) VALUES(?)", (target,))
+            installation = db.execute("SELECT * FROM installations WHERE id=?", (target,)).fetchone()
+            if bool(installation["installed"]) != (action != "install"):
+                raise OperationError("Operation does not match installation state")
+            recipe = None
+            if action != "uninstall":
+                row = db.execute("SELECT recipe FROM recipes WHERE id=?", (_id(recipe_id),)).fetchone()
+                if row is None:
+                    raise OperationError("Unknown recipe")
+                recipe = json.loads(row["recipe"])
+                recipe["id"] = target
+            snapshot = _json({"action": action, "target": target,
+                              "expected_revision": installation["revision"], "recipe": recipe})
+            operation_id = uuid.uuid4().hex
+            db.execute("INSERT INTO operations(id,target,action,expected_revision,snapshot,digest,status,phase)"
+                       " VALUES(?,?,?,?,?,?,'pending','approval')",
+                       (operation_id, target, action, installation["revision"], snapshot, _digest(snapshot)))
+            return self._public(self._operation(db, operation_id))
+
+    @staticmethod
+    def _current(db, row):
+        installation = db.execute("SELECT * FROM installations WHERE id=?", (row["target"],)).fetchone()
+        return (installation is not None and installation["revision"] == row["expected_revision"]
+                and bool(installation["installed"]) == (row["action"] != "install")
+                and _digest(row["snapshot"]) == row["digest"])
+
+    def decide(self, operation_id, digest, *, approve, actor):
+        """Internal trusted human authorization, never an agent-callable method."""
+        if type(approve) is not bool or actor not in ("manager-pin", "local-operator"):
+            raise OperationError("Human authorization required")
+        with self.write() as db:
+            row = self._operation(db, operation_id)
+            if row["status"] != "pending" or row["digest"] != digest or not self._current(db, row):
+                raise OperationError("Stale or already decided Host operation")
+            if approve and row["action"] != "uninstall" and not self._active(db):
+                raise OperationError("Host runtime is passive or disabling")
+            db.execute("UPDATE operations SET status=?,phase=?,decided_by=? WHERE id=?",
+                       ("approved" if approve else "rejected", "queued" if approve else "finished",
+                        actor, operation_id))
+            return self._public(self._operation(db, operation_id))
+
+    def running(self):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT * FROM operations WHERE status='running'").fetchone()
+            return self._public(row) if row is not None else None
+
+    def claim(self):
+        """Atomically reserve one execution. Interrupted work is not replayed."""
+        with self.write() as db:
+            if db.execute("SELECT 1 FROM operations WHERE status='running'").fetchone():
+                return None
+            for row in db.execute("SELECT * FROM operations WHERE status='approved' ORDER BY rowid").fetchall():
+                if not self._current(db, row) or (row["action"] != "uninstall" and not self._active(db)):
+                    db.execute("UPDATE operations SET status='cancelled',phase='finished',"
+                               "outcome='Stale request or runtime disabled' WHERE id=?", (row["id"],))
+                    continue
+                db.execute("UPDATE operations SET status='running',phase='claimed' WHERE id=?", (row["id"],))
+                return self._public(self._operation(db, row["id"]))
+            return None
+
+    def phase(self, operation_id, phase):
+        with self.write() as db:
+            row = self._operation(db, operation_id)
+            if row["status"] != "running":
+                raise OperationError("Operation is not running")
+            db.execute("UPDATE operations SET phase=? WHERE id=?", (phase, operation_id))
+
+    def finish(self, operation_id, *, committed, outcome):
+        """Catch up after authoritative Registry commit or verified rollback.
+
+        The trusted executor must derive committed from Registry's durable
+        marker during recovery. Never infer it from the operation phase.
+        """
+        if type(committed) is not bool:
+            raise OperationError("Expected verified deployment outcome")
+        status = "succeeded" if committed else "failed"
+        with self.write() as db:
+            row = self._operation(db, operation_id)
+            if row["status"] == status:
+                return self._public(row)
+            if row["status"] != "running" or not self._current(db, row):
+                raise OperationError("Operation is stale or not running")
+            if committed:
+                db.execute("UPDATE installations SET revision=revision+1,installed=? WHERE id=?",
+                           (row["action"] != "uninstall", row["target"]))
+            db.execute("UPDATE operations SET status=?,phase='finished',outcome=? WHERE id=?",
+                       (status, outcome, operation_id))
+            return self._public(self._operation(db, operation_id))
