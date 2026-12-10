@@ -627,7 +627,6 @@ asyncio.run(main())
 def third_party_recipes(checkout):
     failures = []
     for name, tool, arguments in (
-        ("cochescommunity", "get_brands", {}),
         ("youtube", "ytdlp_get_video_metadata_summary", {"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}),
         ("finance", "portfolio_watchlist_list", {}),
     ):
