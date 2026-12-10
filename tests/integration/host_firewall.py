@@ -182,7 +182,7 @@ def main():
         except BaseException:
             for chain in (fw.FORWARD_CHAIN, fw.INPUT_CHAIN):
                 print(fw.iptables("-vnL", chain, check=False).stdout, flush=True)
-            print(bridge.nft("list", "table", "bridge", bridge.TABLE, check=False).stdout, flush=True)
+            print(bridge.nft("-j", "list", "table", "bridge", bridge.TABLE, check=False).stdout, flush=True)
             raise
         finally:
             for name in (HOST, CORE, MANAGER, PRIVATE):

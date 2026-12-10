@@ -36,7 +36,7 @@ def definition():
     return f"""table bridge {TABLE} {{
     comment "{OWNER}"
     chain {CHAIN} {{
-        type filter hook forward priority filter; policy accept;
+        type filter hook forward priority 10; policy accept;
 {rules}
     }}
 }}
@@ -114,7 +114,7 @@ def verify():
     chains = [row["chain"] for row in rows if "chain" in row]
     if (len(chains) != 1 or chains[0].get("name") != CHAIN
             or chains[0].get("type") != "filter" or chains[0].get("hook") != "forward"
-            or chains[0].get("prio") != 0 or chains[0].get("policy") != "accept"):
+            or chains[0].get("prio") != 10 or chains[0].get("policy") != "accept"):
         raise InstallError("Unexpected MCP Host bridge hook")
     rules = [row["rule"] for row in rows if "rule" in row]
     if (any(rule.get("chain") != CHAIN for rule in rules)
