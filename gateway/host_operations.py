@@ -57,7 +57,8 @@ class OperationStore:
                 CREATE TABLE installations (
                     id TEXT PRIMARY KEY,
                     revision INTEGER NOT NULL DEFAULT 0,
-                    installed INTEGER NOT NULL DEFAULT 0 CHECK(installed IN (0,1))
+                    installed INTEGER NOT NULL DEFAULT 0 CHECK(installed IN (0,1)),
+                    enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1))
                 );
                 CREATE TABLE operations (
                     id TEXT PRIMARY KEY,
@@ -67,7 +68,7 @@ class OperationStore:
                     snapshot TEXT NOT NULL,
                     digest TEXT NOT NULL,
                     status TEXT NOT NULL CHECK(status IN
-                        ('pending','approved','rejected','running','succeeded','failed','cancelled')),
+                        ('pending','approved','rejected','running','deferred','succeeded','failed','cancelled')),
                     phase TEXT NOT NULL,
                     decided_by TEXT,
                     outcome TEXT
@@ -160,6 +161,8 @@ class OperationStore:
                 raise OperationError("Host runtime is passive or disabling")
             db.execute("INSERT OR IGNORE INTO installations(id) VALUES(?)", (target,))
             installation = db.execute("SELECT * FROM installations WHERE id=?", (target,)).fetchone()
+            if db.execute("SELECT 1 FROM operations WHERE target=? AND status='deferred'", (target,)).fetchone():
+                raise OperationError("A staged operation is awaiting activation")
             if bool(installation["installed"]) != (action != "install"):
                 raise OperationError("Operation does not match installation state")
             recipe = None
@@ -209,7 +212,9 @@ class OperationStore:
         with self.write() as db:
             if db.execute("SELECT 1 FROM operations WHERE status='running'").fetchone():
                 return None
-            for row in db.execute("SELECT * FROM operations WHERE status='approved' ORDER BY rowid").fetchall():
+            for row in db.execute("SELECT * FROM operations o WHERE status='approved' AND NOT EXISTS "
+                                  "(SELECT 1 FROM operations d WHERE d.target=o.target AND d.status='deferred') "
+                                  "ORDER BY rowid").fetchall():
                 if not self._current(db, row) or (row["action"] != "uninstall" and not self._active(db)):
                     db.execute("UPDATE operations SET status='cancelled',phase='finished',"
                                "outcome='Stale request or runtime disabled' WHERE id=?", (row["id"],))
@@ -217,6 +222,46 @@ class OperationStore:
                 db.execute("UPDATE operations SET status='running',phase='claimed' WHERE id=?", (row["id"],))
                 return self._public(self._operation(db, row["id"]))
             return None
+
+    def installation(self, target):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT * FROM installations WHERE id=?", (_id(target),)).fetchone()
+            if row is None:
+                raise OperationError("Unknown Host installation")
+            return dict(row)
+
+    def set_enabled(self, target, enabled):
+        if type(enabled) is not bool:
+            raise OperationError("Expected boolean activation intent")
+        with self.write() as db:
+            if db.execute("UPDATE installations SET enabled=? WHERE id=?", (enabled, _id(target))).rowcount != 1:
+                raise OperationError("Unknown Host installation")
+
+    def defer(self, operation_id):
+        """A fully prepared candidate awaits explicit individual activation."""
+        with self.write() as db:
+            row = self._operation(db, operation_id)
+            if row["status"] != "running" or row["phase"] != "prepared" or row["action"] == "uninstall":
+                raise OperationError("Only a prepared deployment can be deferred")
+            db.execute("UPDATE operations SET status='deferred',phase='awaiting_activation' WHERE id=?",
+                       (operation_id,))
+
+    def claim_deferred(self, target):
+        """Resume preparation-free cutover on the same serialized worker."""
+        with self.write() as db:
+            if not self._active(db):
+                raise OperationError("Host runtime is passive or disabling")
+            if db.execute("SELECT 1 FROM operations WHERE status='running'").fetchone():
+                raise OperationError("Host operation worker is busy")
+            row = db.execute("SELECT * FROM operations WHERE target=? AND status='deferred'",
+                             (_id(target),)).fetchone()
+            if row is None:
+                return None
+            if not self._current(db, row):
+                raise OperationError("Deferred Host operation is stale")
+            db.execute("UPDATE installations SET enabled=1 WHERE id=?", (target,))
+            db.execute("UPDATE operations SET status='running',phase='prepared' WHERE id=?", (row["id"],))
+            return self._public(self._operation(db, row["id"]))
 
     def phase(self, operation_id, phase):
         with self.write() as db:

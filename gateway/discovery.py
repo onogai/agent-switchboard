@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from contextlib import closing
 
 from fastmcp import Client
@@ -96,10 +97,16 @@ async def refresh_source(source, *, control, upstream_transport, record_health, 
     await asyncio.to_thread(store_discovery, source, tools,
                             upstream_instructions=upstream_instructions)
 
-def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, deployment=None, restore=None):
+def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, deployment=None, restore=None, deadline=None):
     source_id = source["id"]
     seen = set()
     with closing(connect()) as db, db:
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Host reconciliation deadline exceeded")
+            db.execute(f"PRAGMA busy_timeout={max(1, min(10000, int(remaining*1000)))}")
+            db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
         db.execute("BEGIN IMMEDIATE")
         current = db.execute("SELECT revision,enabled,trusted FROM sources WHERE id=?", (source_id,)).fetchone()
         if current is None:
@@ -214,5 +221,7 @@ def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, depl
             host_deployments.commit_candidate(db, source_id, deployment)
         elif restore is not None:
             host_deployments.finish_restore(db, source_id, restore)
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("Host reconciliation deadline exceeded")
     return True
 

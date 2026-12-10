@@ -807,9 +807,9 @@ class Registry:
             source, control=self.control, upstream_transport=self._upstream_transport,
             record_health=self._record_health, store_discovery=self._store_discovery)
 
-    def _store_discovery(self, source, tools, *, upstream_instructions=discovery.UNSET, deployment=None, restore=None):
+    def _store_discovery(self, source, tools, *, upstream_instructions=discovery.UNSET, deployment=None, restore=None, deadline=None):
         return discovery.store_discovery(self._connect, source, tools,
-                                         upstream_instructions=upstream_instructions, deployment=deployment, restore=restore)
+                                         upstream_instructions=upstream_instructions, deployment=deployment, restore=restore, deadline=deadline)
 
     def executable_profiles(self, tool_id):
         """Return enabled profiles that may execute this tool (not a health probe)."""

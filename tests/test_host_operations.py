@@ -76,6 +76,31 @@ class HostOperationTests(unittest.TestCase):
         self.store.set_runtime(True)
         self.assertEqual(self.prepare()["expected_revision"], 0)
 
+    def test_deferred_candidate_does_not_block_other_sources(self):
+        self.store.set_runtime(True)
+        first = self.prepare()
+        self.approve(first)
+        self.store.claim()
+        self.store.finish(first["id"], committed=True, outcome="installed")
+        self.store.set_enabled("target", False)
+        update = self.prepare("update")
+        self.approve(update)
+        self.store.claim()
+        self.store.phase(update["id"], "prepared")
+        self.store.defer(update["id"])
+        self.assertIsNone(self.store.running())
+        self.assertFalse(self.store.installation("target")["enabled"])
+        with self.assertRaises(OperationError):
+            self.prepare("update")
+        other = self.prepare(target="other")
+        self.approve(other)
+        self.assertEqual(self.store.claim()["id"], other["id"])
+        self.store.finish(other["id"], committed=True, outcome="installed")
+        resumed = self.store.claim_deferred("target")
+        self.assertEqual(resumed["id"], update["id"])
+        self.assertEqual(resumed["phase"], "prepared")
+        self.assertTrue(self.store.installation("target")["enabled"])
+
     def test_uninstall_reinstall_revision(self):
         self.store.set_runtime(True)
         install = self.prepare()
