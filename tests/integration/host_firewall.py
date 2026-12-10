@@ -23,6 +23,7 @@ CORE = "sb-core-firewall-fixture"
 MANAGER = "sb-manager-firewall-fixture"
 PRIVATE = "sb-private-firewall-fixture"
 PRIVATE_NETWORK = "sb-host-fixture-private"
+FOREIGN_CHAIN = "SB-TEST-FOREIGN-FWD"
 SERVER = """
 import http.server, threading
 for port in (8099, 8100, 8766, 8767, 8768, 9001):
@@ -103,7 +104,7 @@ def checks(private_ip, published, local_port):
 
 
 def cleanup_firewall():
-    for parent, chain in (("DOCKER-USER", fw.FORWARD_CHAIN), ("INPUT", fw.INPUT_CHAIN)):
+    for parent, chain in (("FORWARD", fw.FORWARD_CHAIN), ("INPUT", fw.INPUT_CHAIN)):
         if fw.iptables("-S", chain, check=False).returncode:
             continue
         jump = fw._jump(chain)
@@ -124,6 +125,8 @@ def main():
                 "Fixture network already exists")
     for chain in (fw.FORWARD_CHAIN, fw.INPUT_CHAIN):
         require(fw.iptables("-S", chain, check=False).returncode != 0, "Firewall chain already exists")
+    require(fw.iptables("-S", FOREIGN_CHAIN, check=False).returncode != 0,
+            "Foreign firewall fixture already exists")
     # Download the fixture image before enforcement; never expose secrets.
     subprocess.run(["docker", "pull", IMAGE], check=True)
     with tempfile.TemporaryDirectory() as root, socket.socket() as listener:
@@ -149,7 +152,14 @@ def main():
                 pass
             with socket.create_connection((GATEWAY, local_port), timeout=3):
                 pass
+            # Simulate another firewall preceding Docker and accepting traffic
+            # that Host isolation must deny. Never edit real foreign chains.
+            fw.iptables("-N", FOREIGN_CHAIN)
+            fw.iptables("-A", FOREIGN_CHAIN, "-s", HOST_IP+"/32", "-d", private_ip+"/32", "-j", "ACCEPT")
+            fw.iptables("-I", "FORWARD", "1", "-j", FOREIGN_CHAIN)
             fw.apply()
+            require(fw._listed("FORWARD")[1] == ["-j", FOREIGN_CHAIN],
+                    "Foreign firewall jump was removed or reordered")
             for peer, addr in ((CORE, PEERS["mcp"]), (MANAGER, PEERS["infrastructure_admin"])):
                 docker("run", "-d", "--name", peer, "--network", NETWORK, "--ip", addr,
                        IMAGE, "python", "-c", SERVER)
@@ -158,7 +168,7 @@ def main():
             docker("stop", HOST)
             docker("rm", HOST)
             # Missing enforcement must fail verification before a Host starts.
-            fw.iptables("-D", "DOCKER-USER", *fw._jump(fw.FORWARD_CHAIN))
+            fw.iptables("-D", "FORWARD", *fw._jump(fw.FORWARD_CHAIN))
             try:
                 fw.verify()
             except fw.InstallError:
@@ -177,6 +187,10 @@ def main():
             for name in (HOST, CORE, MANAGER, PRIVATE):
                 docker("rm", "-f", name, check=False)
             cleanup_firewall()
+            if fw.iptables("-S", FOREIGN_CHAIN, check=False).returncode == 0:
+                fw.iptables("-D", "FORWARD", "-j", FOREIGN_CHAIN, check=False)
+                fw.iptables("-F", FOREIGN_CHAIN)
+                fw.iptables("-X", FOREIGN_CHAIN)
             for network in (NETWORK, PRIVATE_NETWORK):
                 docker("network", "rm", network, check=False)
     require(not docker("ps", "-aq").stdout.strip(), "Fixture containers remain")

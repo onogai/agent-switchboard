@@ -106,9 +106,10 @@ def prerequisites():
     value = command("sysctl", "-n", "net.bridge.bridge-nf-call-iptables").stdout.strip()
     if value != "1":
         raise InstallError("Enable br_netfilter and net.bridge.bridge-nf-call-iptables=1 before Host start")
-    forward = _listed("FORWARD")
-    if not forward or forward[0] != ["-j", "DOCKER-USER"]:
-        raise InstallError("Unsupported Docker firewall: DOCKER-USER must be the first FORWARD rule")
+    # Docker's hook must exist, but another host firewall (e.g. Tailscale)
+    # may precede it. Our own jump is verified at the head of FORWARD.
+    if ["-j", "DOCKER-USER"] not in _listed("FORWARD"):
+        raise InstallError("Unsupported Docker firewall: missing DOCKER-USER hook")
     _listed("DOCKER-USER")
     _listed("INPUT")
 
@@ -116,7 +117,7 @@ def prerequisites():
 def verify():
     prerequisites()
     expected = rules(local_routes())
-    for parent, chain in (("DOCKER-USER", FORWARD_CHAIN), ("INPUT", INPUT_CHAIN)):
+    for parent, chain in (("FORWARD", FORWARD_CHAIN), ("INPUT", INPUT_CHAIN)):
         parent_rules = _listed(parent)
         if not parent_rules or _canonical(parent_rules[0]) != _canonical(_jump(chain)):
             raise InstallError("Missing or displaced MCP Host firewall jump: " + parent)
@@ -128,7 +129,7 @@ def verify():
 def apply():
     prerequisites()
     expected = rules(local_routes())
-    for parent, chain in (("DOCKER-USER", FORWARD_CHAIN), ("INPUT", INPUT_CHAIN)):
+    for parent, chain in (("FORWARD", FORWARD_CHAIN), ("INPUT", INPUT_CHAIN)):
         exists = iptables("-S", chain, check=False).returncode == 0
         if exists:
             existing = _listed(chain)

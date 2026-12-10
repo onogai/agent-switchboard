@@ -35,12 +35,14 @@ def main():
             docker(*remove, resource)
     # Containers are gone before removing Host's own enforcement.
     fw = host_firewall
-    for parent, chain in (("DOCKER-USER", fw.FORWARD_CHAIN), ("INPUT", fw.INPUT_CHAIN)):
+    for parents, chain in ((("FORWARD", "DOCKER-USER"), fw.FORWARD_CHAIN),
+                           (("INPUT",), fw.INPUT_CHAIN)):
         if fw.iptables("-S", chain, check=False).returncode:
             continue
         jump = fw._jump(chain)
-        while fw.iptables("-C", parent, *jump, check=False).returncode == 0:
-            fw.iptables("-D", parent, *jump)
+        for parent in parents:
+            while fw.iptables("-C", parent, *jump, check=False).returncode == 0:
+                fw.iptables("-D", parent, *jump)
         fw.iptables("-F", chain)
         fw.iptables("-X", chain)
     if docker("ps", "-aq") or docker("volume", "ls", "-q") or docker("network", "ls", "-q", "--filter", "type=custom"):

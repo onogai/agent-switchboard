@@ -27,11 +27,15 @@ class HostFirewallTests(unittest.TestCase):
 
     def test_exact_verification_rejects_reordered_or_missing_rule(self):
         expected = fw.rules(())
-        listed = {"DOCKER-USER": [fw._jump(fw.FORWARD_CHAIN)],
+        listed = {"FORWARD": [fw._jump(fw.FORWARD_CHAIN), ["-j", "ts-forward"], ["-j", "DOCKER-USER"]],
                   "INPUT": [fw._jump(fw.INPUT_CHAIN)], **expected}
         with patch.object(fw, "prerequisites"), patch.object(fw, "local_routes", return_value=()), \
              patch.object(fw, "_listed", side_effect=lambda name: listed[name]):
             fw.verify()
+            listed["FORWARD"][0], listed["FORWARD"][1] = listed["FORWARD"][1], listed["FORWARD"][0]
+            with self.assertRaises(fw.InstallError):
+                fw.verify()
+            listed["FORWARD"][0], listed["FORWARD"][1] = listed["FORWARD"][1], listed["FORWARD"][0]
             listed[fw.FORWARD_CHAIN] = list(reversed(expected[fw.FORWARD_CHAIN]))
             with self.assertRaises(fw.InstallError):
                 fw.verify()
