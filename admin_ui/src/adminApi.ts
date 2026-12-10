@@ -200,6 +200,7 @@ export type HostLifecycleAction = 'enable' | 'disable' | 'start' | 'stop' | 'res
 export type HostLifecycleRequest = { id: string; action: HostLifecycleAction; target: string | null; status: string; outcome: string | null }
 export type HostRuntimeStatus = {
   activation_requested: boolean
+  physical?: { desired_running: boolean | null; observed: string; observed_at: number | null } | null
   observed: { phase: string; busy?: boolean; processes: { id: string; status: string; pid: number | null }[] }
   requests: HostLifecycleRequest[]
 }

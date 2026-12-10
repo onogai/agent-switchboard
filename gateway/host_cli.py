@@ -9,7 +9,8 @@ import json
 import sys
 
 from .host_management import HostManagement
-from .host_backend import HostError
+from .host_backend import HostError, HostBackend
+from . import host_deployments as hd
 from httpx import HTTPError
 from .registry import Registry, RegistryError
 
@@ -21,6 +22,8 @@ def main(argv=None):
     commands.add_parser("installed")
     commands.add_parser("operations")
     commands.add_parser("runtime-status")
+    commands.add_parser("physical-fence", help="Installer-only: close hosted deployment gates")
+    commands.add_parser("physical-ready", help="Installer-only: check passive boot hold")
     lifecycle = commands.add_parser("lifecycle")
     lifecycle.add_argument("transition", choices=["enable", "disable", "start", "stop", "restart"])
     lifecycle.add_argument("target", nargs="?")
@@ -58,6 +61,16 @@ def main(argv=None):
         elif args.action in ("approve", "reject"):
             result = service.decide_human(args.operation_id, args.digest,
                                           approve=args.action == "approve", actor="local-operator")
+        elif args.action == "physical-fence":
+            for row in hd.list_deployments(service.registry._connect):
+                hd.close_gate(service.registry._connect, row["source_id"])
+            result = {"gated": True}
+        elif args.action == "physical-ready":
+            value = asyncio.run(HostBackend().status())
+            if (value["runtime"].get("phase") != "passive" or value["busy"]
+                    or any(row.get("process", {}).get("status") != "stopped" for row in value["installations"])):
+                raise HostError("Managed Host has not reached passive boot hold")
+            result = {"passive": True}
         elif args.action == "runtime-status":
             result = asyncio.run(service.runtime_status())
         elif args.action == "lifecycle":

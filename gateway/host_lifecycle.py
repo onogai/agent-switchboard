@@ -162,6 +162,28 @@ class HostLifecycle:
                                     outcome=f"{type(exc).__name__}: {str(exc)[:300]}")
             return False
 
+    async def process_offline(self):
+        """Persist logical intent while a trusted local stop is confirmed."""
+        request = await asyncio.to_thread(self.store.interrupted_lifecycle)
+        if request is None:
+            request = await asyncio.to_thread(self.store.claim_lifecycle)
+        if request is None:
+            return False
+        action, target = request["action"], request["target"]
+        try:
+            if action in ("enable", "disable"):
+                await asyncio.to_thread(self.store.set_runtime_intent, action == "enable")
+            elif action in ("start", "stop"):
+                await asyncio.to_thread(self.store.set_installation_enabled, target, action == "start")
+            else:
+                raise HostError("Cannot restart a physically stopped installation")
+            await asyncio.to_thread(self.store.finish_lifecycle, request["id"], succeeded=True,
+                                    outcome="Activation intent saved; container remains stopped")
+        except Exception as exc:
+            await asyncio.to_thread(self.store.finish_lifecycle, request["id"], succeeded=False,
+                                    outcome=str(exc)[:300])
+        return True
+
     async def process_next(self, actions=None):
         request = await asyncio.to_thread(self.store.claim_lifecycle, actions)
         if request is None:

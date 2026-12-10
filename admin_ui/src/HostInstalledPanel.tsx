@@ -42,7 +42,9 @@ export function HostInstalledPanel({ rows, onOperation }: {
         <Button onClick={() => request('enable')} disabled={unavailable || pending(null) || mutate.isPending}>Enable runtime</Button>
         <Button color="error" onClick={() => request('disable')} disabled={!status || disablePending || mutate.isPending}>Disable runtime</Button>
       </Stack>
-      {unavailable && <Alert severity="warning" sx={{ mt: 1 }}>Host unavailable. Check container status with the local host CLI. Unreachable does not mean stopped.</Alert>}
+      {status?.physical?.observed === 'stopped' && status.physical.desired_running === false
+        ? <Alert severity="info" sx={{ mt: 1 }}>Container last confirmed stopped by local operator. Use ./switchboard host start.</Alert>
+        : unavailable && <Alert severity="warning" sx={{ mt: 1 }}>Host unavailable. Check container status with the local host CLI. Unreachable does not mean stopped.</Alert>}
       {busy && <Typography color="text.secondary">Backend work in progress.</Typography>}
       {runtime.error && <Alert severity="error">{runtime.error.message}</Alert>}
       {status?.requests.slice(0, 3).map(r => <Typography key={r.id} variant="body2" sx={{ mt: 1, overflowWrap: 'anywhere' }}>

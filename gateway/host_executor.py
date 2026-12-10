@@ -14,6 +14,7 @@ from . import discovery, host_deployments as hd
 from .host_backend import HostBackend, HostError
 from .host_management import render_reserved_plan, render_uninstall_plan
 from .host_lifecycle import HostLifecycle
+from .host_physical import available, read_physical_state
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +47,8 @@ class HostExecutor:
         return status, rows[0] if rows else None
 
     async def _activation_requested(self, target):
-        return (await asyncio.to_thread(self.store.runtime_activation_requested)
+        return (await asyncio.to_thread(available, self.registry)
+                and await asyncio.to_thread(self.store.runtime_activation_requested)
                 and (await asyncio.to_thread(self.store.installation_record, target))["enabled"] == 1)
 
     async def _require_activation_requested(self, target):
@@ -161,6 +163,8 @@ class HostExecutor:
         try:
             while not task.done():
                 await asyncio.wait({task}, timeout=.25)
+                if not await asyncio.to_thread(available, self.registry):
+                    raise HostError("Physical Host stopped during preparation")
                 # Disable does not wait for the backend's preparation lock.
                 if await self.lifecycle.process_next(("disable",)):
                     raise HostError("Preparation interrupted by runtime disable")
@@ -183,6 +187,8 @@ class HostExecutor:
             raise HostError("Only a claimed operation can execute")
         target, version = op["target"], op["id"]
         try:
+            if not await asyncio.to_thread(available, self.registry):
+                raise HostError("Physical Host unavailable")
             if op["action"] != "uninstall":
                 recipe = op["snapshot"]["recipe"]
                 reserved = await asyncio.to_thread(hd.reserve_source, self.connect, target,
@@ -244,6 +250,8 @@ class HostExecutor:
     async def _restore_authoritative_version(self, target, state, *, restart=False):
         """Restore the authoritative version, without dependency work."""
         version = state["committed_version"]
+        if not await asyncio.to_thread(available, self.registry):
+            return False  # Do not start a physically unavailable container.
         if version is None:
             await self._retire_installation(target)
             if state["operation_id"] != state["committed_operation"]:
@@ -331,20 +339,54 @@ class HostExecutor:
         if op is not None:
             await self.recover(op)
 
+    async def _recover_worker_state(self):
+        interrupted = await asyncio.to_thread(self.store.interrupted_lifecycle)
+        if interrupted is not None and interrupted["action"] == "disable":
+            await self.lifecycle.apply(interrupted, interrupted=True)
+            interrupted = None
+        if interrupted is None:
+            await self.lifecycle.process_next(("disable",))
+        await self.recover_interrupted_operation()
+        if interrupted is not None:
+            await self.lifecycle.apply(interrupted, interrupted=True)
+
+    async def _reconcile_physical_start(self):
+        # The managed container boots passive. Re-select only authoritative
+        # versions before restoring activation; never start Docker from here.
+        for state in await asyncio.to_thread(hd.list_deployments, self.connect):
+            await self.admission.close_gate(state["source_id"])
+        await self._recover_worker_state()
+        while await self.lifecycle.process_next(("disable", "stop")):
+            pass
+        if await self._runtime_activation_requested():
+            try:
+                await self.lifecycle._enable()
+            except Exception:
+                log.exception("Host startup verification failed; use lifecycle diagnostics")
+
     async def run(self):
         """One worker; schedule separately from Gateway startup discovery."""
         with self.store.worker_lock():
             await asyncio.to_thread(self.store.validate)
-            interrupted = await asyncio.to_thread(self.store.interrupted_lifecycle)
-            if interrupted is not None and interrupted["action"] == "disable":
-                await self.lifecycle.apply(interrupted, interrupted=True)
-                interrupted = None
-            if interrupted is None:
-                await self.lifecycle.process_next(("disable",))
-            await self.recover_interrupted_operation()
-            if interrupted is not None:
-                await self.lifecycle.apply(interrupted, interrupted=True)
+            last_boot = None
+            initialized = False
             while True:
+                physical = await asyncio.to_thread(read_physical_state, self.registry)
+                if physical is not None and physical["observed"] != "running":
+                    # No requests can implicitly start a physical container.
+                    # Only known local stops permit offline intent changes.
+                    if physical["observed"] == "stopped" and physical["desired_running"] is False:
+                        await self.lifecycle.process_offline()
+                    initialized = False
+                    await asyncio.sleep(1)
+                    continue
+                boot = physical["boot_id"] if physical is not None else None
+                if not initialized or boot != last_boot:
+                    initialized, last_boot = True, boot
+                    if physical is None:
+                        await self._recover_worker_state()
+                    else:
+                        await self._reconcile_physical_start()
                 if await self.lifecycle.process_next():
                     continue
                 op = await asyncio.to_thread(self.store.claim_approved_request)

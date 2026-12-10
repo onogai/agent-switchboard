@@ -8,6 +8,7 @@ import asyncio
 from pathlib import PurePosixPath
 
 from .host_backend import HostBackend, HostError
+from .host_physical import available, read_physical_state
 
 from . import host_deployments as hd, host_recipe_plan as recipes
 from .host_operations import OperationStore, OperationError
@@ -60,6 +61,8 @@ class HostManagement:
         return self.store.recipes()
 
     def create_request(self, action, target, recipe_id=None):
+        if action != "uninstall" and not available(self.registry):
+            raise OperationError("Physical Host unavailable; use local host start")
         return self.store.create_request(action, target, recipe_id,
                                          plan_builder=self._build_plan)
 
@@ -136,7 +139,9 @@ class HostManagement:
             observed = {"phase": phase, "busy": status["busy"], "processes": processes}
         except Exception:
             pass  # Unreachable is unknown, never confirmed passive.
-        return {"activation_requested": desired, "observed": observed, "requests": requests}
+        physical = await asyncio.to_thread(read_physical_state, self.registry)
+        return {"activation_requested": desired, "observed": observed, "requests": requests,
+                "physical": physical}
 
     async def logs(self, target):
         await asyncio.to_thread(self.inspect_installation, target)

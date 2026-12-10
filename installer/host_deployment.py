@@ -157,6 +157,29 @@ def verify_network(root, value, allowed_ids):
         raise InstallError("MCP Host network ownership or isolation topology mismatch") from exc
 
 
+def verify_local_daemon():
+    if os.environ.get("DOCKER_CONTEXT"):
+        endpoint = json.loads(docker("context", "inspect", "--format", "{{json .Endpoints.docker.Host}}").stdout)
+    elif os.environ.get("DOCKER_HOST"):
+        endpoint = os.environ["DOCKER_HOST"]
+    else:
+        endpoint = json.loads(docker("context", "inspect", "--format", "{{json .Endpoints.docker.Host}}").stdout)
+    if endpoint not in ("unix:///var/run/docker.sock", "unix:///run/docker.sock"):
+        raise InstallError("MCP Host requires the local Linux Docker socket")
+    info = json.loads(docker("info", "--format", "{{json .}}").stdout)
+    if (info.get("OSType") != "linux" or info.get("LiveRestoreEnabled") is not False
+            or any("rootless" in v for v in info.get("SecurityOptions", []))):
+        raise InstallError("MCP Host requires rootful Linux Docker with live-restore disabled")
+
+
+def verify_peer_addresses(containers):
+    for service, addr in PEERS.items():
+        row = containers.get(service)
+        if (row is None or not row["State"]["Running"] or
+                row["NetworkSettings"]["Networks"].get(NETWORK, {}).get("IPAddress") != addr):
+            raise InstallError("Trusted peer attachment changed: " + service)
+
+
 def ensure_network(root, containers):
     value = inspect("network", NETWORK, missing=True)
     ids = {row["Id"] for row in containers.values()}
@@ -236,6 +259,8 @@ def stop_for_reconcile(root, *, explicit=False):
         # A failed trusted fence must not prevent physically stopping Host.
         try:
             fence(root, containers)
+        except InstallError:
+            pass  # Physical stop is fail-closed even if Core is unavailable.
         finally:
             docker("stop", "--time", "15", row["Id"])
         row = inspect("container", row["Id"])
@@ -257,6 +282,7 @@ def reconcile(root, compose_run):
     started_id = None
     try:
         pinned = image()
+        verify_local_daemon()
         host_directory(root)
         ensure_network(root, containers)
         # Apply enforcement before any Host execution. Network joins themselves
@@ -268,14 +294,13 @@ def reconcile(root, compose_run):
         row = containers[HOST_SERVICE]
         verify_container(row, pinned, root, running=False)
         verify_network(root, inspect("network", NETWORK), {r["Id"] for r in containers.values()})
-        for service, addr in PEERS.items():
-            if containers[service]["NetworkSettings"]["Networks"][NETWORK]["IPAddress"] != addr:
-                raise InstallError("Trusted peer attachment changed")
+        verify_peer_addresses(containers)
         fence(root, containers)
         firewall.verify()
         started_id = row["Id"]
         docker("start", started_id)
         verify_container(inspect("container", started_id), pinned, root, running=True)
+        verify_peer_addresses(owned(root))
         firewall.verify()
         # Do not let the worker resume until the management plane is reachable
         # and the boot hold has prevented any automatic application launch.
@@ -301,7 +326,11 @@ def status(root):
     row = containers.get(HOST_SERVICE)
     if row and row["State"]["Running"]:
         try:
+            if not desired_running(root):
+                raise InstallError("Host is running against local stop intent")
+            verify_local_daemon()
             verify_container(row, image(), root, running=True)
+            verify_peer_addresses(containers)
             verify_network(root, inspect("network", NETWORK), {r["Id"] for r in containers.values()})
             firewall.verify()
         except (InstallError, OSError, ValueError):
