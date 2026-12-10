@@ -96,6 +96,7 @@ class HostApprovalTests(unittest.IsolatedAsyncioTestCase):
             status = await self.client.get("/admin/api/host/runtime")
         self.assertEqual(200, status.status_code)
         self.assertEqual("unavailable", status.json()["observed"]["phase"])
+        self.assertFalse(status.json()["observed"]["reachable"])
         self.assertTrue(status.json()["activation_requested"])
         self.assertEqual(400, (await self.client.post("/admin/api/host/lifecycle",
                                                      json={"action": "disable"})).status_code)

@@ -61,12 +61,12 @@ export function HostInstalledPanel({ rows, onOperation }: {
           <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
             <Typography fontWeight={600}>{installation.id}</Typography>
             {installation.deferred_operation && <Chip size="small" label="Deferred candidate" />}
-            <Chip size="small" label={installation.enabled ? 'Enabled intent' : 'Disabled intent'} />
+            <Chip size="small" label={installation.enabled ? 'Activation requested' : 'Deactivation requested'} />
             <Chip size="small" label={process?.status || 'unknown'} />
-            <Chip size="small" label={!deployment ? 'No deployment' : deployment.gate_closed ? 'Deployment gated' : 'Gate open'} />
+            <Chip size="small" label={!deployment ? 'No deployment' : deployment.gate_closed ? 'Deployment gated' : 'Deployment gate open'} />
           </Stack>
           <Typography variant="body2" sx={{ mt: .5, overflowWrap: 'anywhere' }}>{row.commit || ''} · {row.endpoint || ''}</Typography>
-          <Typography variant="caption" color="text.secondary">Registry: {row.source_status || 'unknown'} · Last discovery: {row.last_discovery || '—'}</Typography>
+          <Typography variant="caption" color="text.secondary">Registry observation: {row.source_status || 'unknown'} · Last discovery: {row.last_discovery || '—'}</Typography>
           <Stack direction="row" spacing={.5} useFlexGap flexWrap="wrap">
             <Button size="small" onClick={() => request('start', installation.id)} disabled={(unavailable && !confirmedStopped) || pending(installation.id) || pending(null)}>Start</Button>
             <Button size="small" onClick={() => request('stop', installation.id)} disabled={pending(installation.id) || pending(null)}>Stop</Button>

@@ -8,7 +8,7 @@ import asyncio
 from pathlib import PurePosixPath
 
 from .host_backend import HostBackend, HostError
-from .host_physical import available, read_physical_state
+from .host_physical import physical_execution_permitted, read_physical_state
 
 from . import host_deployments as hd, host_recipe_plan as recipes
 from .host_operations import OperationStore, OperationError
@@ -61,8 +61,8 @@ class HostManagement:
         return self.store.recipes()
 
     def create_request(self, action, target, recipe_id=None):
-        if action != "uninstall" and not available(self.registry):
-            raise OperationError("Physical Host unavailable; use local host start")
+        if action != "uninstall" and not physical_execution_permitted(self.registry):
+            raise OperationError("No permitted physical Host start recorded; use local host start")
         return self.store.create_request(action, target, recipe_id,
                                          plan_builder=self._build_plan)
 
@@ -76,16 +76,30 @@ class HostManagement:
         return render_reserved_plan(recipe, target, operation_id, state["port"])
 
     def decide_human(self, operation_id, digest, *, approve, actor):
-        if approve is True and not available(self.registry):
-            raise OperationError("Physical Host unavailable; use local host start")
+        if approve is True and not physical_execution_permitted(self.registry):
+            raise OperationError("No permitted physical Host start recorded; use local host start")
         return self.store.decide_request(operation_id, digest, approve=approve, actor=actor,
                                          require_plan=True)
 
+    @staticmethod
+    def _operation_view(op, state):
+        # The journal's succeeded means authoritative commit, not live service
+        # readiness. Current gate belongs to Registry, not the historical row.
+        current = state is not None and state["committed_operation"] == op["id"]
+        committed = current or op["status"] == "succeeded"
+        gate = ("closed" if state["gate_closed"] else "open") if current else None
+        return {**op, "deployment_committed": committed, "current_deployment": current,
+                "current_deployment_gate": gate}
+
     def operation(self, operation_id):
-        return self.store.get_operation(operation_id)
+        op = self.store.get_operation(operation_id)
+        states = {row["source_id"]: row for row in hd.list_deployments(self.registry._connect)}
+        return self._operation_view(op, states.get(op["target"]))
 
     def operations(self, limit=100):
-        return self.store.list_operations(limit)
+        operations = self.store.list_operations(limit)
+        states = {row["source_id"]: row for row in hd.list_deployments(self.registry._connect)}
+        return [self._operation_view(op, states.get(op["target"])) for op in operations]
 
     def installed(self):
         deployments = {r["source_id"]: r for r in hd.list_deployments(self.registry._connect)}
@@ -121,7 +135,7 @@ class HostManagement:
         desired, requests = await asyncio.gather(
             asyncio.to_thread(self.store.runtime_activation_requested),
             asyncio.to_thread(self.store.lifecycle_requests))
-        observed = {"phase": "unavailable", "processes": []}
+        observed = {"phase": "unavailable", "reachable": False, "processes": []}
         try:
             async with asyncio.timeout(3):
                 status = await HostBackend().status()
@@ -138,12 +152,12 @@ class HostManagement:
                     process_status = "unknown"
                 processes.append({"id": row["id"], "status": process_status,
                                   "pid": process.get("pid") if type(process.get("pid")) is int else None})
-            observed = {"phase": phase, "busy": status["busy"], "processes": processes}
+            observed = {"phase": phase, "reachable": True, "busy": status["busy"], "processes": processes}
         except Exception:
             pass  # Unreachable is unknown, never confirmed passive.
         physical = await asyncio.to_thread(read_physical_state, self.registry)
         return {"activation_requested": desired, "observed": observed, "requests": requests,
-                "physical": physical}
+                "physical": physical, "physical_execution_permitted": physical_execution_permitted(self.registry)}
 
     async def logs(self, target):
         await asyncio.to_thread(self.inspect_installation, target)

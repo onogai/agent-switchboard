@@ -515,5 +515,10 @@
   "Logs": "Логи",
   "Confirm lifecycle request": "Підтвердити lifecycle request",
   "The Gateway worker executes this request. It does not change the Docker container lifecycle.": "Запит виконує Gateway worker. Він не змінює lifecycle Docker-контейнера.",
-  "Container last confirmed stopped by local operator. Use ./switchboard host start.": "Оператор підтвердив зупинку контейнера. Для запуску виконайте ./switchboard host start."
+  "Container last confirmed stopped by local operator. Use ./switchboard host start.": "Оператор підтвердив зупинку контейнера. Для запуску виконайте ./switchboard host start.",
+  "Deferred candidate": "Відкладений кандидат",
+  "No deployment": "Немає deployment",
+  "Committed": "Зафіксовано",
+  "Deployment gate open": "Deployment gate відкрито",
+  "Deployment committed; Registry gate closed. This does not establish MCP readiness.": "Deployment зафіксовано; Registry gate закрито. Готовність MCP не підтверджено."
 }

@@ -32,7 +32,7 @@ def register_host_tools(server, registry):
         return {"operations": await asyncio.to_thread(service.operations, limit)}
 
     async def host_operation(operation_id: str) -> dict:
-        """Inspect the immutable plan, digest, and current operation status."""
+        """Inspect the immutable plan and digest, commit outcome, and current Registry deployment gate (not live MCP readiness)."""
         return await asyncio.to_thread(service.operation, operation_id)
 
     async def host_request(action: str, target: str, recipe_id: str | None = None) -> dict:

@@ -54,6 +54,9 @@ class HostLifecycle:
                 result = await asyncio.to_thread(self.store.get_operation, deferred["id"])
                 if result["status"] != "succeeded":
                     raise HostError("Deferred deployment did not commit: " + str(result["outcome"]))
+                state = await asyncio.to_thread(hd.get_deployment, executor.connect, target)
+                if state["committed_operation"] != deferred["id"] or state["gate_closed"]:
+                    raise HostError("Deferred deployment committed but remains gated: " + str(result["outcome"]))
                 return True
         installation = await asyncio.to_thread(self.store.lifecycle_target, target)
         if not installation["installed"] and installation["deferred_operation"]:
@@ -89,10 +92,7 @@ class HostLifecycle:
                     # global enable can launch any process.
                     _, row = await executor._runtime_installation(target)
                     if row is not None and row.get("installed") and row.get("enabled"):
-                        installation = await asyncio.to_thread(self.store.lifecycle_target, target)
-        if not installation["installed"] and installation["deferred_operation"]:
-            return "Deferred candidate activation disabled; no committed process"
-        await self.backend.request("/lifecycle", {"id": target, "action": "stop"})
+                        await self.backend.request("/lifecycle", {"id": target, "action": "stop"})
                         _, row = await executor._runtime_installation(target)
                         if row is None or row.get("enabled") is not False:
                             raise HostError("Cannot safely isolate " + target)
@@ -127,6 +127,11 @@ class HostLifecycle:
     async def _stop(self, target):
         failures = await self._close_and_drain([target])
         await asyncio.to_thread(self.store.set_installation_enabled, target, False)
+        installation = await asyncio.to_thread(self.store.lifecycle_target, target)
+        if not installation["installed"] and installation["deferred_operation"]:
+            if failures:
+                raise HostError("Deferred candidate disabled but calls did not drain")
+            return "Deferred candidate activation disabled; no committed process"
         await self.backend.request("/lifecycle", {"id": target, "action": "stop"})
         async with asyncio.timeout(self.executor.readiness):
             while True:

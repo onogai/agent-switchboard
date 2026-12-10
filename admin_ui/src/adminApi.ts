@@ -189,6 +189,7 @@ export type HostRecipe = Record<string, unknown>
 export type HostOperation = {
   id: string; target: string; action: string; status: string; phase: string
   digest: string; outcome: string | null; decided_by: string | null
+  deployment_committed?: boolean; current_deployment?: boolean; current_deployment_gate?: 'open' | 'closed' | null
   snapshot: { recipe: HostRecipe | null; plan: Record<string, unknown>; expected_revision: number }
 }
 export type HostInstallation = {
@@ -201,7 +202,7 @@ export type HostLifecycleRequest = { id: string; action: HostLifecycleAction; ta
 export type HostRuntimeStatus = {
   activation_requested: boolean
   physical?: { desired_running: boolean | null; observed: string; observed_at: number | null } | null
-  observed: { phase: string; busy?: boolean; processes: { id: string; status: string; pid: number | null }[] }
+  observed: { phase: string; reachable: boolean; busy?: boolean; processes: { id: string; status: string; pid: number | null }[] }
   requests: HostLifecycleRequest[]
 }
 

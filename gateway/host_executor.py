@@ -14,7 +14,7 @@ from . import discovery, host_deployments as hd
 from .host_backend import HostBackend, HostError
 from .host_management import render_reserved_plan, render_uninstall_plan
 from .host_lifecycle import HostLifecycle
-from .host_physical import available, read_physical_state
+from .host_physical import physical_execution_permitted, read_physical_state
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class HostExecutor:
         return status, rows[0] if rows else None
 
     async def _activation_requested(self, target):
-        return (await asyncio.to_thread(available, self.registry)
+        return (await asyncio.to_thread(physical_execution_permitted, self.registry)
                 and await asyncio.to_thread(self.store.runtime_activation_requested)
                 and (await asyncio.to_thread(self.store.installation_record, target))["enabled"] == 1)
 
@@ -164,7 +164,7 @@ class HostExecutor:
         try:
             while not task.done():
                 await asyncio.wait({task}, timeout=.25)
-                if not await asyncio.to_thread(available, self.registry):
+                if not await asyncio.to_thread(physical_execution_permitted, self.registry):
                     raise HostError("Physical Host stopped during preparation")
                 # Disable does not wait for the backend's preparation lock.
                 if await self.lifecycle.process_next(("disable",)):
@@ -189,8 +189,11 @@ class HostExecutor:
         target, version = op["target"], op["id"]
         try:
             physical_start = await asyncio.to_thread(read_physical_state, self.registry)
-            if not await asyncio.to_thread(available, self.registry):
+            if not await asyncio.to_thread(physical_execution_permitted, self.registry):
                 raise HostError("Physical Host unavailable")
+            # A retained Installer observation permits an attempt, not proof
+            # of backend reachability. Probe before mutating deployment state.
+            await self.backend.status()
             if op["action"] != "uninstall":
                 recipe = op["snapshot"]["recipe"]
                 reserved = await asyncio.to_thread(hd.reserve_source, self.connect, target,
@@ -223,7 +226,7 @@ class HostExecutor:
             previous = reserved["committed_version"]
             # A request prepared on an old physical boot must not cut over on
             # a different boot. A fence after this check invalidates publication.
-            if (await asyncio.to_thread(read_physical_state, self.registry)) != physical_start or not await asyncio.to_thread(available, self.registry):
+            if (await asyncio.to_thread(read_physical_state, self.registry)) != physical_start or not await asyncio.to_thread(physical_execution_permitted, self.registry):
                 raise HostError("Physical Host observation changed during operation")
             # Persist the Registry intent before the process can be changed.
             state = await self.admission.begin_cutover(target, op["id"], version)
@@ -232,7 +235,7 @@ class HostExecutor:
             await self._set_phase(op, "draining")
             await self.admission.drain_calls(target, timeout=self.drain_timeout)
             if op["action"] == "uninstall":
-                if not await asyncio.to_thread(available, self.registry):
+                if not await asyncio.to_thread(physical_execution_permitted, self.registry):
                     raise HostError("Physical Host transition before retirement")
                 await self._set_phase(op, "retiring")
                 await self._retire_installation(target)
@@ -260,7 +263,7 @@ class HostExecutor:
     async def _restore_authoritative_version(self, target, state, *, restart=False):
         """Restore the authoritative version, without dependency work."""
         version = state["committed_version"]
-        if not await asyncio.to_thread(available, self.registry):
+        if not await asyncio.to_thread(physical_execution_permitted, self.registry):
             return False  # Do not start a physically unavailable container.
         if version is None:
             await self._retire_installation(target)
@@ -321,7 +324,7 @@ class HostExecutor:
             await self.admission.drain_calls(target, timeout=self.drain_timeout)
             verified = await self._restore_authoritative_version(target, state)
             if not verified:
-                outcome = "; authoritative version selected; verification awaits activation; source gated"
+                outcome = "; verification incomplete; source gated"
             elif committed:
                 outcome = "; committed deployment recovered and verified"
             else:

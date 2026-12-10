@@ -267,6 +267,20 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get_operation(op["id"])["status"], "succeeded")
         self.assertTrue(self.granted())
 
+    async def test_deferred_committed_but_gated_is_not_verified_activation(self):
+        await self.initial()
+        self.store.queue_lifecycle("stop", "example")
+        await self.e.lifecycle.process_next()
+        op = self.approved("update")
+        await self.e.execute(op)
+        self.store.queue_lifecycle("start", "example")
+        with patch.object(hd, "open_committed_gate", side_effect=RuntimeError("gate failure")), \
+                patch.object(self.e, "_restore_authoritative_version", side_effect=RuntimeError("unavailable")):
+            await self.e.lifecycle.process_next()
+        self.assertEqual("succeeded", self.store.get_operation(op["id"])["status"])
+        self.assertEqual("failed", self.store.lifecycle_requests()[0]["status"])
+        self.assertEqual("closed", self.management.operation(op["id"])["current_deployment_gate"])
+
     async def test_unrendered_internal_request_never_executes(self):
         op = self.store.create_request("install", "example", "example")
         self.store.decide_request(op["id"], op["digest"], approve=True, actor="local-operator")
@@ -318,6 +332,9 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(op["id"], self.state()["committed_version"])
         self.assertTrue(self.state()["gate_closed"])
         self.assertFalse(self.granted())
+        result = self.management.operation(op["id"])
+        self.assertTrue(result["deployment_committed"])
+        self.assertEqual("closed", result["current_deployment_gate"])
         self.assertTrue(await self.e.verify_authoritative_version("example"))
         self.assertTrue(self.granted())
 

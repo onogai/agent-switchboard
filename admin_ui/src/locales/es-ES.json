@@ -501,5 +501,10 @@
   "Logs": "Registros",
   "Confirm lifecycle request": "Confirmar solicitud de ciclo de vida",
   "The Gateway worker executes this request. It does not change the Docker container lifecycle.": "El worker de Gateway ejecuta esta solicitud. No cambia el ciclo de vida del contenedor Docker.",
-  "Container last confirmed stopped by local operator. Use ./switchboard host start.": "El operador local confirmó la parada del contenedor. Use ./switchboard host start."
+  "Container last confirmed stopped by local operator. Use ./switchboard host start.": "El operador local confirmó la parada del contenedor. Use ./switchboard host start.",
+  "Deferred candidate": "Candidato aplazado",
+  "No deployment": "Sin despliegue",
+  "Committed": "Confirmado",
+  "Deployment gate open": "Puerta de despliegue abierta",
+  "Deployment committed; Registry gate closed. This does not establish MCP readiness.": "Despliegue confirmado; puerta del registro cerrada. Esto no demuestra que el MCP esté listo."
 }

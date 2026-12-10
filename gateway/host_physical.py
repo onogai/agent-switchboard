@@ -35,6 +35,7 @@ def read_physical_state(registry):
                 "observed_at": None}
 
 
-def available(registry):
+def physical_execution_permitted(registry):
+    """Last trusted startup observation allows an attempt, not a live health claim."""
     state = read_physical_state(registry)
     return state is None or state["observed"] == "running"
