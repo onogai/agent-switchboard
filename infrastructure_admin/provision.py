@@ -7,6 +7,7 @@ from pathlib import Path
 
 from gateway.master_key import MasterKeyError, resolve_key
 from gateway.registry import Registry, RegistryError
+from gateway.host_operations import OperationStore
 from . import auth
 
 
@@ -21,25 +22,49 @@ def validate_secrets():
 
 def validate():
     validate_secrets()
-    Registry().validate()
+    registry = Registry()
+    registry.validate()
+    OperationStore.for_registry(registry).validate()
     auth.validate()
 
 
 def check_upgrade():
     validate_secrets()
     auth.validate()
-    return Registry().upgrade_required()
+    registry = Registry()
+    required = registry.upgrade_required()
+    store = OperationStore.for_registry(registry)
+    if store.path.exists() or store.path.is_symlink():
+        store.validate()
+        return required
+    if not required:
+        raise ValueError("Host operation journal is missing; inspect retained state")
+    return True
 
 
 def upgrade():
     validate_secrets()
     auth.validate()
-    Registry().upgrade()
+    registry = Registry()
+    required = registry.upgrade_required()
+    store = OperationStore.for_registry(registry)
+    if not store.path.exists() and not store.path.is_symlink():
+        if not required:
+            raise ValueError("Host operation journal is missing; inspect retained state")
+        # Provision before the Registry schema commit. An interruption leaves
+        # a valid empty journal and a still-upgradeable Registry, not a missing
+        # journal that is indistinguishable from lost user state.
+        store.provision()
+    store.validate()
+    registry.upgrade()
 
 
 def initialize(pin=None):
     validate_secrets()
-    Registry.provision(Path(os.environ["GATEWAY_DB_PATH"]))
+    registry = Registry.provision(Path(os.environ["GATEWAY_DB_PATH"]))
+    store = OperationStore.for_registry(registry)
+    store.provision()
+    store.validate()
     auth.initialize()
     if pin is not None:
         auth.set_pin(pin, os.environ['ADMIN_PIN_PEPPER'], expected=(False, 0))

@@ -4,11 +4,12 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from contextlib import closing
 
 from fastmcp import Client
 
-from . import source_policy, rest_adapter
+from . import source_policy, rest_adapter, host_deployments
 from .contracts import _json, _fingerprint, _compatible, _SYNC_FIELDS, public_contract, validate_contract
 from .health_status import capture_rate_limit, failure_health
 from .log_redaction import protect_url
@@ -39,66 +40,94 @@ def _available_name(db, candidate: str) -> str:
     return f"{base}_{number}"
 
 
-async def refresh_source(source, *, control, upstream_transport, record_health, store_discovery):
+async def fetch_catalog(source, *, control, upstream_transport, response_hook=None):
+    """Retrieve an authoritative complete catalog, without Registry writes."""
     tools_loaded = False
     upstream_instructions = UNSET
+    if source.get("url"):
+        protect_url(source["url"])
+    if source["kind"] == "control":
+        tools = [tool.to_mcp_tool().model_dump(by_alias=True, exclude_none=True)
+                 for tool in await control.list_tools()]
+    elif source["kind"] == "http-get":
+        tools = rest_adapter.discover(source["url"], json.loads(source["http_get_tools"]))
+    else:
+        transport = upstream_transport(source, response_hook=response_hook)
+        try:
+            async with Client(transport, timeout=5, init_timeout=5) as client:
+                # The SDK's automatic pagination may return a truncated
+                # catalog at its page limit. Only a terminal page makes
+                # this discovery authoritative.
+                tools, cursor, seen_cursors = [], None, set()
+                for _ in range(250):
+                    page = (await client.list_tools_mcp(cursor=cursor)).model_dump(
+                        by_alias=True, exclude_none=True)
+                    tools.extend(page["tools"])
+                    cursor = page.get("nextCursor")
+                    if cursor is None:
+                        tools_loaded = True
+                        break
+                    if cursor in seen_cursors:
+                        raise RegistryError("Repeated upstream discovery cursor")
+                    seen_cursors.add(cursor)
+                if not tools_loaded:
+                    raise RegistryError("Upstream discovery page limit reached")
+                upstream_instructions = getattr(client, "instructions", UNSET)
+                if upstream_instructions is UNSET:
+                    init = getattr(client, "initialize_result", None)
+                    if init is not None:
+                        upstream_instructions = getattr(init, "instructions", None)
+        except Exception:
+            if not tools_loaded:
+                raise
+            # tools/list succeeded; an HTTP timeout on disconnect
+            # must not invalidate the received catalog.
+    return tools, upstream_instructions
+
+
+async def refresh_source(source, *, control, upstream_transport, record_health, store_discovery):
     observed, hook = capture_rate_limit()
     try:
-        if source.get("url"):
-            protect_url(source["url"])
-        if source["kind"] == "control":
-            tools = [tool.to_mcp_tool().model_dump(by_alias=True, exclude_none=True)
-                     for tool in await control.list_tools()]
-        elif source["kind"] == "http-get":
-            tools = rest_adapter.discover(source["url"], json.loads(source["http_get_tools"]))
-        else:
-            transport = upstream_transport(source, response_hook=hook)
-            try:
-                async with Client(transport, timeout=5, init_timeout=5) as client:
-                    # The SDK's automatic pagination may return a truncated
-                    # catalog at its page limit. Only a terminal page makes
-                    # this discovery authoritative.
-                    tools, cursor, seen_cursors = [], None, set()
-                    for _ in range(250):
-                        page = (await client.list_tools_mcp(cursor=cursor)).model_dump(
-                            by_alias=True, exclude_none=True)
-                        tools.extend(page["tools"])
-                        cursor = page.get("nextCursor")
-                        if cursor is None:
-                            tools_loaded = True
-                            break
-                        if cursor in seen_cursors:
-                            raise RegistryError("Repeated upstream discovery cursor")
-                        seen_cursors.add(cursor)
-                    if not tools_loaded:
-                        raise RegistryError("Upstream discovery page limit reached")
-                    upstream_instructions = getattr(client, "instructions", UNSET)
-                    if upstream_instructions is UNSET:
-                        init = getattr(client, "initialize_result", None)
-                        if init is not None:
-                            upstream_instructions = getattr(init, "instructions", None)
-            except Exception:
-                if not tools_loaded:
-                    raise
-                # tools/list succeeded; an HTTP timeout on disconnect
-                # must not invalidate the received catalog.
+        tools, upstream_instructions = await fetch_catalog(
+            source, control=control, upstream_transport=upstream_transport, response_hook=hook)
     except Exception as exc:
         status, error, retry_at = failure_health(exc, observed)
-        await asyncio.to_thread(record_health, source, status, error, retry_at,
-                                actor="discovery")
+        await asyncio.to_thread(record_health, source, status, error, retry_at, actor="discovery")
         return
     await asyncio.to_thread(store_discovery, source, tools,
                             upstream_instructions=upstream_instructions)
 
-def store_discovery(connect, source, tools, *, upstream_instructions=UNSET):
+def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, deployment=None, restore=None, deadline=None):
     source_id = source["id"]
     seen = set()
     with closing(connect()) as db, db:
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Host reconciliation deadline exceeded")
+            db.execute(f"PRAGMA busy_timeout={max(1, min(10000, int(remaining*1000)))}")
+            db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
         db.execute("BEGIN IMMEDIATE")
-        current = db.execute("SELECT revision,enabled,trusted FROM sources WHERE id=?", (source_id,)).fetchone()
-        if current is None or not current["enabled"] or (
-                "revision" in source and current["revision"] != source["revision"]):
-            # A stale discovery cannot overwrite a newly configured upstream.
+        current = db.execute("SELECT revision,enabled,trusted,url FROM sources WHERE id=?", (source_id,)).fetchone()
+        if current is None:
+            return False
+        owned = host_deployments.find_owned_source(db, source_id)
+        if deployment is not None and restore is not None:
+            raise RegistryError("Conflicting deployment discovery modes")
+        if restore is not None:
+            if not host_deployments.matches_authoritative_restore(owned, restore) or current["trusted"] != 0:
+                return False
+        elif deployment is not None:
+            # Only the trusted executor supplies the current candidate identity.
+            # Operator enabled state is independent of deployment discovery.
+            if not host_deployments.matches_pending_candidate(owned, deployment) or current["trusted"] != 0:
+                return False
+        elif (not current["enabled"]
+              or (owned is None and host_deployments.reserved_endpoint(current["url"]))
+              or ("revision" in source and current["revision"] != source["revision"])
+              or (owned is not None and (owned["gate_closed"] or "revision" not in source))):
+            # Ordinary discovery cannot publish a gated candidate, even if it
+            # started before cutover. Owned ordinary observations require revision.
             return False
         for tool in tools:
             upstream_name = tool["name"]
@@ -189,5 +218,11 @@ def store_discovery(connect, source, tools, *, upstream_instructions=UNSET):
                        "retry_after=NULL,refresh_requested=0,"
                        "catalog_checked_at=?,catalog_revision=revision WHERE id=?",
                        (_now(), _now(), source_id))
+        if deployment is not None:
+            host_deployments.commit_candidate_marker(db, source_id, deployment)
+        elif restore is not None:
+            host_deployments.commit_restore(db, source_id, restore)
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("Host reconciliation deadline exceeded")
     return True
 

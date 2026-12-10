@@ -12,12 +12,25 @@ class ComposeTests(unittest.TestCase):
         self.assertIn("${SWITCHBOARD_STATE_ROOT:?Use ./switchboard}/secrets.env", fresh)
         self.assertNotIn("runtime.env", fresh)
         self.assertEqual(fresh.count('source: "${SWITCHBOARD_STATE_ROOT:?Use ./switchboard}"'), 2)
-        self.assertEqual(fresh.count("create_host_path: false"), 2)
+        self.assertEqual(fresh.count("create_host_path: false"), 3)
         self.assertEqual(2, fresh.count("GATEWAY_DB_PATH:"))
         self.assertNotIn("GATEWAY_ENCRYPTION_KEY:", fresh)
         self.assertEqual(2, fresh.count("GATEWAY_MASTER_KEY_FILE: /data/gateway-master.key"))
         self.assertNotIn("GATEWAY_BOOTSTRAP_LEGACY_SOURCES:", fresh)
         self.assertNotIn("GATEWAY_MINIMAL_LOCAL_TOOLS:", fresh)
+
+    def test_host_is_independently_mounted_and_never_automatically_restarted(self):
+        fresh = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+        host = fresh.split("  mcp_host:", 1)[1].split("\nnetworks:", 1)[0]
+        self.assertIn('source: "${MCP_HOST_STATE_ROOT:?Use ./switchboard}"', host)
+        self.assertIn('restart: "no"', host)
+        self.assertIn('profiles: [host-managed]', host)
+        self.assertIn('MCP_HOST_BOOT_PASSIVE: "1"', host)
+        self.assertNotIn("env_file", host)
+        self.assertNotIn("<<:", host)
+        self.assertNotIn("ports:", host)
+        self.assertNotIn("GATEWAY_", host)
+        self.assertNotIn("docker.sock", host)
 
     def test_core_and_manager_have_independent_host_interfaces(self):
         fresh = (ROOT / "compose.yaml").read_text(encoding="utf-8")

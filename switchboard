@@ -43,6 +43,10 @@ case "${1:-}" in
     require_shared
     exec python3 -m installer.addon_deployment ${root_args[@]+"${root_args[@]}"} list
     ;;
+  host)
+    shift
+    exec python3 -m installer.host_cli ${root_args[@]+"${root_args[@]}"} "$@"
+    ;;
   install|init|up|doctor|admin|restart-core)
     exec python3 -m installer.install_cli ${root_args[@]+"${root_args[@]}"} "$@"
     ;;

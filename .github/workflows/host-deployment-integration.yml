@@ -1,0 +1,91 @@
+name: MCP Host deployment integration
+on:
+  pull_request:
+    paths:
+      - 'gateway/host_*.py'
+      - 'installer/host_*.py'
+      - 'infrastructure_admin/host_api.py'
+      - 'compose.yaml'
+      - 'tests/integration/host_deployment.py'
+      - 'gateway/host_recipe_plan.source.json'
+      - 'tests/integration/host_firewall.py'
+      - 'tests/integration/reset_docker.py'
+      - '.github/workflows/host-deployment-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: switchboard-host-deployment-integration
+  cancel-in-progress: false
+jobs:
+  deployment:
+    # Never grant a public repository or a fork PR access to the home runner.
+    if: >-
+      github.event.repository.private &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.head_ref == 'feat/mcp-host-integration') ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/feat/mcp-host-integration'))
+    runs-on: [self-hosted, linux, switchboard-postgres-isolated]
+    timeout-minutes: 90
+    env:
+      SWITCHBOARD_TEST_HOST_DEPLOYMENT_DOCKER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: true
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Reset dedicated disposable test VM
+        if: runner.environment == 'self-hosted'
+        env:
+          SWITCHBOARD_TEST_RESET_DOCKER: '1'
+        run: python3 tests/integration/reset_docker.py
+      - name: Verify dedicated disposable Docker environment
+        run: |
+          test "$(id -u)" -ne 0
+          test "$(id -g)" -ne 0
+          docker version
+          docker compose version
+          test -z "$(docker ps -aq)"
+          test -z "$(docker volume ls -q)"
+          sudo -n iptables -S FORWARD
+          sudo -n iptables -S DOCKER-USER
+          test "$(sysctl -n net.bridge.bridge-nf-call-iptables)" = 1
+      - name: Resolve exact pinned Host source revision
+        id: host
+        run: |
+          revision="$(python3 -c 'from installer.host_contract import HOST_REVISION; print(HOST_REVISION)')"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Fetch pinned Host with the runner's read-only GitHub App helper and test
+        env:
+          HOST_REVISION: ${{ steps.host.outputs.revision }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -eu
+          helper="$HOME/.local/bin/git-credential-switchboard"
+          test -x "$helper" || { echo "::error::GitHub App helper not installed for the runner user"; exit 1; }
+          checkout="$(mktemp -d "$RUNNER_TEMP/sb-host.XXXXXX")"
+          trap 'rm -rf -- "$checkout"' EXIT
+          git -C "$checkout" init -q
+          git -C "$checkout" remote add origin https://github.com/onogai/agent-switchboard-mcp-host.git
+          git -C "$checkout" -c credential.helper= -c credential.helper="$helper" -c credential.useHttpPath=true fetch --depth=1 origin "$HOST_REVISION"
+          git -C "$checkout" checkout --detach FETCH_HEAD
+          test "$(git -C "$checkout" rev-parse HEAD)" = "$HOST_REVISION"
+          python3 scripts/check-host-recipe-plan.py "$checkout"
+          python3 tests/integration/host_deployment.py --host-checkout "$checkout" --restart-docker
+      - name: Diagnose firewall topology
+        if: failure()
+        run: |
+          sudo -n iptables -S FORWARD
+          sudo -n iptables -S DOCKER-USER
+      - name: Verify cleanup
+        if: always()
+        run: |
+          docker ps -a --format '{{.Names}} {{.Status}}'
+          docker volume ls
+          test -z "$(docker ps -aq)"
+          test -z "$(docker volume ls -q)"

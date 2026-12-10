@@ -10,6 +10,10 @@ from starlette.responses import RedirectResponse, JSONResponse
 from starlette.routing import Mount, Route
 
 from gateway.discovery_loop import refresh_loop
+from gateway.host_worker import HostWorker
+from gateway.host_deployments import list_deployments, fence_physical_transition
+from gateway.host_physical import read_physical_state
+from gateway.host_operations import OperationStore
 from gateway.profile_dispatch import ProfileDispatcher
 from gateway.ingress import IngressMiddleware
 from gateway.private_mcp import build_private_app
@@ -33,8 +37,16 @@ profile_dispatch = ProfileDispatcher()
 async def lifespan(_app):
     # Existing remote catalogs are persisted. Never probe all upstreams just
     # because Core restarted; only new/changed sources need initial discovery.
+    # A managed Host may have stopped on daemon reboot while its last
+    # observation and catalog were retained. Fence before serving/discovery.
+    if await asyncio.to_thread(read_physical_state, registry) is not None:
+        await asyncio.to_thread(fence_physical_transition, registry._connect)
     await registry.refresh_on_startup()
     refresh_task = asyncio.create_task(refresh_loop(registry))
+    host_store = OperationStore.for_registry(registry)
+    has_host_state = host_store.path.exists() or bool(await asyncio.to_thread(list_deployments, registry._connect))
+    host_task = (asyncio.create_task(HostWorker(registry, host_store).run_isolated())
+                 if has_host_state else None)
     # Starlette does not start the lifespans of mounted sub-applications.
     async with AsyncExitStack() as stack:
         if oauth is not None:
@@ -47,10 +59,15 @@ async def lifespan(_app):
             if oauth is not None:
                 await profile_dispatch.shutdown()
             refresh_task.cancel()
+            if host_task is not None:
+                host_task.cancel()
             try:
                 await refresh_task
             except asyncio.CancelledError:
                 pass
+            finally:
+                if host_task is not None:
+                    await asyncio.gather(host_task, return_exceptions=True)
 
 
 async def health(_request):

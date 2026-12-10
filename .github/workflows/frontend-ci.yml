@@ -1,0 +1,40 @@
+name: Manager frontend CI
+on:
+  push:
+    branches: [main, feat/public-release]
+    paths:
+      - 'admin_ui/**'
+      - 'infrastructure_admin/**'
+      - '.github/workflows/frontend-ci.yml'
+  pull_request:
+    paths:
+      - 'admin_ui/**'
+      - 'infrastructure_admin/**'
+      - '.github/workflows/frontend-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: switchboard-frontend-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    timeout-minutes: 15
+    # No Docker, private credentials, or home runner needed.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: admin_ui/package-lock.json
+      - name: Manager UI tests and build
+        working-directory: admin_ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run test:matrix
+          npm run build

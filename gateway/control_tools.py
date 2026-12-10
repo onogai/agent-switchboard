@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from fastmcp import Client
 from mcp.types import ToolAnnotations
+from .host_control_tools import register_host_tools
 
 CONTROL_ACTOR: ContextVar[str] = ContextVar("switchboard_control_actor", default="control_mcp")
 
@@ -283,3 +284,5 @@ def register_control_tools(server, registry):
         server.tool(fn, annotations=ToolAnnotations(read_only_hint=False,
                                                     destructive_hint=fn.__name__ in destructive,
                                                     open_world_hint=False))
+
+    register_host_tools(server, registry)

@@ -94,6 +94,13 @@ class DeploymentConfigTests(unittest.TestCase):
             "ps", "-aq", "--filter", "label=com.docker.compose.project=agent-switchboard"))
         self.assertEqual(docker.call_args_list[1].args, ("inspect", "a", "b"))
 
+    def test_host_has_separate_mount_and_doctor_accepts_stopped_host(self):
+        core = self.root / "core"
+        host = self.details(config.HOST_SERVICE, root=self.root / "mcp-host")
+        self.assertTrue(config.container_matches(host, config.HOST_SERVICE, core, "1000", "1000"))
+        host["Mounts"][0]["Source"] = str(core)
+        self.assertFalse(config.container_matches(host, config.HOST_SERVICE, core, "1000", "1000"))
+
     def test_nested_state_mount_rejected(self):
         row = self.details()
         row["Mounts"].append({"Type": "bind", "Source": "/other/database",

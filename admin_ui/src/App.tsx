@@ -7,6 +7,7 @@ import {
 } from '@mui/material'
 import { adminApi, clearAdminCsrf, type AddonPanel } from './adminApi'
 import { GatewayPage } from './GatewayPage'
+import { HostPage } from './HostPage'
 import { SecurityPage } from './SecurityPage'
 import { ActivityPage } from './GatewayActivity'
 import { LanguageSwitcher } from './LanguageSwitcher'
@@ -72,6 +73,7 @@ function Manager({ pinRequired }: { pinRequired: boolean }) {
   const current = location.pathname.startsWith('/addons/') ? '/addons/' + location.pathname.split('/')[2]
     : location.pathname.startsWith('/activity') ? '/activity'
     : location.pathname.startsWith('/security') ? '/security'
+    : location.pathname.startsWith('/host') ? '/host'
     : '/gateway'
   const logout = async () => {
     await adminApi.logout()
@@ -94,6 +96,7 @@ function Manager({ pinRequired }: { pinRequired: boolean }) {
           }}>
           <Tab label="Gateway" value="/gateway" component={RouterLink} to="/gateway" />
           <Tab label="Activity" value="/activity" component={RouterLink} to="/activity" />
+          <Tab label="MCP Host" value="/host" component={RouterLink} to="/host" />
           {panels.map(panel => <Tab key={panel.instance} label={panel.title}
             value={'/addons/' + panel.instance} component={RouterLink} to={'/addons/' + panel.instance} />)}
           <Tab label="Security" value="/security" component={RouterLink} to="/security" />
@@ -112,6 +115,7 @@ function Manager({ pinRequired }: { pinRequired: boolean }) {
         <Route path="/security" element={<SecurityPage pinRequired={pinRequired} />} />
         <Route path="/gateway" element={<GatewayPage />} />
         <Route path="/activity" element={<ActivityPage />} />
+        <Route path="/host" element={<HostPage pinRequired={pinRequired} />} />
         <Route path="/addons/:instance/*" element={<ManagedAddonFrame panels={panels} />} />
         <Route path="*" element={<Typography>Page not found.</Typography>} />
       </Routes>

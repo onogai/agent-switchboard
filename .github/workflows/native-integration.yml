@@ -1,37 +1,6 @@
 name: Disposable deployment integration
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/public-release]
-    paths:
-      - 'installer/**'
-      - 'gateway/**'
-      - 'infrastructure_admin/**'
-      - 'admin_ui/**'
-      - 'deploy/**'
-      - 'tests/integration/**'
-      - 'tests/fixtures/**'
-      - '.gitmodules'
-      - 'switchboard_shared'
-      - 'compose.yaml'
-      - 'requirements.txt'
-      - 'switchboard'
-      - '.github/workflows/native-integration.yml'
-  pull_request:
-    paths:
-      - 'installer/**'
-      - 'gateway/**'
-      - 'infrastructure_admin/**'
-      - 'admin_ui/**'
-      - 'deploy/**'
-      - 'tests/integration/**'
-      - 'tests/fixtures/**'
-      - '.gitmodules'
-      - 'switchboard_shared'
-      - 'compose.yaml'
-      - 'requirements.txt'
-      - 'switchboard'
-      - '.github/workflows/native-integration.yml'
 permissions:
   contents: read
 concurrency:
@@ -39,16 +8,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deployment:
-    # Private branch PRs test on the dedicated disposable Lima daemon.
-    # Public integration is opt-in via workflow_dispatch on GitHub-hosted runners.
-    # Private release iteration uses the push delta; PR filters are cumulative.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.repository.private &&
-       (github.event_name == 'push' ||
-        (github.event_name == 'pull_request' &&
-         github.event.pull_request.head.repo.full_name == github.repository &&
-         github.head_ref != 'feat/public-release')))
+    # Full acceptance is explicitly dispatched after feature integration.
+    # Public runs use GitHub-hosted CI; never expose the home runner to PRs.
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","switchboard-postgres-isolated"]') || fromJSON('["ubuntu-latest"]') }}
     timeout-minutes: 120
     env:
@@ -60,6 +21,11 @@ jobs:
           submodules: true
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Reset dedicated disposable test VM
+        if: runner.environment == 'self-hosted'
+        env:
+          SWITCHBOARD_TEST_RESET_DOCKER: '1'
+        run: python3 tests/integration/reset_docker.py
       - name: Verify dedicated Docker environment
         run: |
           test "$(id -u)" -ne 0
@@ -68,6 +34,18 @@ jobs:
           docker compose version
           test -z "$(docker ps -aq)"
           test -z "$(docker volume ls -q)"
+      - name: Select Core-only regression fixture
+        # These legacy tests intentionally exercise the supported no-Host
+        # installation. Host-present acceptance is the separate pinned suite.
+        # Preserve cached layers; hide only the exact pinned image tag.
+        run: |
+          image="$(python3 -c 'from installer.host_contract import HOST_IMAGE; print(HOST_IMAGE)')"
+          if docker image inspect "$image" >/dev/null 2>&1; then
+            backup="switchboard-host-regression-cache:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            docker image tag "$image" "$backup"
+            printf 'SB_REGRESSION_HOST_IMAGE=%s\nSB_REGRESSION_HOST_BACKUP=%s\n' "$image" "$backup" >> "$GITHUB_ENV"
+            docker image rm "$image"
+          fi
       - name: Core acceptance and fresh-checkout retained reinstall
         run: python3 tests/integration/core_acceptance.py
       - name: Registry, grants, discovery, retained state and Activity
@@ -78,6 +56,13 @@ jobs:
         run: python3 tests/integration/tasks.py --standalone
       - name: Native add-on packages and Core integration
         run: python3 tests/integration/native_addons.py
+      - name: Restore cached pinned Host tag
+        if: always()
+        run: |
+          if [ -n "${SB_REGRESSION_HOST_BACKUP:-}" ]; then
+            docker image tag "$SB_REGRESSION_HOST_BACKUP" "$SB_REGRESSION_HOST_IMAGE"
+            docker image rm "$SB_REGRESSION_HOST_BACKUP"
+          fi
       - name: Verify Docker environment was cleaned
         if: always()
         run: |

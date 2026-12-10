@@ -39,14 +39,3 @@ jobs:
           "$RUNNER_TEMP/switchboard-venv/bin/python" -m pip install -r requirements.txt
           "$RUNNER_TEMP/switchboard-venv/bin/python" -m compileall -q gateway infrastructure_admin installer tests scripts/check-public-oauth.py
           "$RUNNER_TEMP/switchboard-venv/bin/python" -m unittest discover -s tests -p 'test_*.py' -v
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: admin_ui/package-lock.json
-      - name: Manager UI tests and build
-        working-directory: admin_ui
-        run: |
-          npm ci --no-audit --no-fund
-          npm run test:matrix
-          npm run build

@@ -17,7 +17,7 @@ from starlette.staticfiles import StaticFiles
 from gateway import admin as gateway_admin
 from gateway.registry import Registry, RegistryError
 
-from . import auth, http as admin_http
+from . import auth, http as admin_http, host_api
 
 
 BASE = "/admin"
@@ -215,6 +215,7 @@ def create_app(config: AdminConfig | None = None) -> Starlette:
         Route(BASE + "/api/security/ingress", protected(ingress_policy)),
         Route(BASE + "/api/security/ingress", protected(set_ingress_policy), methods=["PUT"]),
         *_gateway_routes(),
+        *host_api.routes(BASE + "/api/host", protected),
         Route(BASE + "/api/addon-ui", protected(addon_panels)),
     ]
     # Generic managed add-on UI; the only trusted routes are host-registered.
