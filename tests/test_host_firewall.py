@@ -30,7 +30,7 @@ class HostFirewallTests(unittest.TestCase):
         listed = {"DOCKER-USER": [fw._jump(fw.FORWARD_CHAIN)],
                   "INPUT": [fw._jump(fw.INPUT_CHAIN)], **expected}
         with patch.object(fw, "prerequisites"), patch.object(fw, "local_routes", return_value=()), \
-             patch.object(fw, "_listed", side_effect=lambda name: listed[name]), \\
+             patch.object(fw, "_listed", side_effect=lambda name: listed[name]), \
              patch("installer.host_bridge_firewall.verify"):
             fw.verify()
             listed[fw.FORWARD_CHAIN] = list(reversed(expected[fw.FORWARD_CHAIN]))
@@ -46,3 +46,12 @@ class HostFirewallTests(unittest.TestCase):
                                        "--ctstate", "NEW,ESTABLISHED", "-j", "ACCEPT"]),
                          fw._canonical(["-s", HOST_IP+"/32", "-m", "tcp", "-p", "tcp",
                                        "--ctstate", "ESTABLISHED,NEW", "-j", "ACCEPT"]))
+
+
+    def test_nft_state_json_variants_are_equivalent_but_not_weaker(self):
+        from installer import host_bridge_firewall as bridge
+        actual = bridge._match(bridge._ct("state"), ["new", "established"], "in")
+        expected = bridge._match(bridge._ct("state"), {"set": ["established", "new"]})
+        self.assertEqual(bridge._normalized(actual), bridge._normalized(expected))
+        reply = bridge._match(bridge._ct("state"), "established", "in")
+        self.assertNotEqual(bridge._normalized(actual), bridge._normalized(reply))

@@ -99,10 +99,16 @@ def _normalized(expr):
         return expr
     if "match" in expr:
         match = dict(expr["match"])
-        if match.get("op") in ("in", "==") and isinstance(match.get("right"), dict):
-            if "set" in match["right"]:
+        if match.get("left") == _ct("state") and match.get("op") in ("in", "=="):
+            # nft versions render bitmask states as strings, arrays or sets.
+            right = match["right"]
+            if isinstance(right, dict) and set(right) == {"set"}:
+                right = right["set"]
+            if isinstance(right, str):
+                right = [right]
+            if isinstance(right, list) and all(isinstance(v, str) for v in right):
                 match["op"] = "in"
-                match["right"] = {"set": sorted(match["right"]["set"])}
+                match["right"] = sorted(right)
         return {"match": _normalized(match)}
     return {k: _normalized(v) for k, v in expr.items()}
 
