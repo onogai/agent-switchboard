@@ -44,11 +44,11 @@ class PersistentStateTests(unittest.TestCase):
 
     def test_host_journal_provision_upgrade_and_no_reseed(self):
         from gateway.host_operations import OperationStore
-        from gateway.host_deployments import reserve
+        from gateway.host_deployments import reserve_source
         provision.initialize()
         registry = Registry()
         store = OperationStore.for_registry(registry)
-        self.assertFalse(store.runtime_enabled())
+        self.assertFalse(store.runtime_activation_requested())
         self.assertEqual(0o600, store.path.stat().st_mode & 0o777)
         store.path.unlink()
         with closing(registry._connect()) as db, db:
@@ -56,8 +56,8 @@ class PersistentStateTests(unittest.TestCase):
         self.assertTrue(provision.check_upgrade())
         provision.upgrade()
         self.assertFalse(provision.check_upgrade())
-        self.assertFalse(store.runtime_enabled())
-        reserve(registry._connect, "example", "/mcp")
+        self.assertFalse(store.runtime_activation_requested())
+        reserve_source(registry._connect, "example", "/mcp")
         store.path.unlink()
         with self.assertRaises(ValueError):
             provision.check_upgrade()

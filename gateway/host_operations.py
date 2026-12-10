@@ -1,7 +1,7 @@
 """Trusted MCP Host request journal.
 
 Internal persistence only. Manager must authenticate a current PIN session and
-CSRF (or use the trusted local CLI) before invoking decide(). Never expose it
+CSRF (or use the trusted local CLI) before invoking decide_request(). Never expose it
 as a control MCP tool. Registry's deployment marker, not this journal, decides
 whether a cutover committed.
 """
@@ -140,14 +140,14 @@ class OperationStore:
             return {r["id"]: json.loads(r["recipe"]) for r in db.execute("SELECT * FROM recipes ORDER BY id")}
 
     @staticmethod
-    def _active(db):
+    def _runtime_activation_requested(db):
         return bool(db.execute("SELECT enabled FROM runtime WHERE id=1").fetchone()[0])
 
-    def set_runtime(self, enabled):
+    def set_runtime_intent(self, enabled):
         if type(enabled) is not bool:
             raise OperationError("Expected boolean activation intent")
         with self.write() as db:
-            if enabled and not self._active(db) and db.execute(
+            if enabled and not self._runtime_activation_requested(db) and db.execute(
                     "SELECT 1 FROM operations WHERE status='running'").fetchone():
                 raise OperationError("Wait for interrupted work to finish before enabling")
             db.execute("UPDATE runtime SET enabled=? WHERE id=1", (enabled,))
@@ -157,26 +157,26 @@ class OperationStore:
                            "outcome='Runtime disabled before execution' "
                            "WHERE status='approved' AND action IN ('install','update')")
 
-    def runtime_enabled(self):
+    def runtime_activation_requested(self):
         with closing(self.connect()) as db:
-            return self._active(db)
+            return self._runtime_activation_requested(db)
 
     @staticmethod
-    def _operation(db, operation_id):
+    def _operation_row(db, operation_id):
         row = db.execute("SELECT * FROM operations WHERE id=?", (operation_id,)).fetchone()
         if row is None:
             raise OperationError("Unknown Host operation")
         return row
 
     @staticmethod
-    def _public(row):
+    def _serialize_operation(row):
         return {**dict(row), "snapshot": json.loads(row["snapshot"])}
 
-    def get(self, operation_id):
+    def get_operation(self, operation_id):
         with closing(self.connect()) as db:
-            return self._public(self._operation(db, operation_id))
+            return self._serialize_operation(self._operation_row(db, operation_id))
 
-    def prepare(self, action, target, recipe_id=None):
+    def create_request(self, action, target, recipe_id=None):
         """Reserve a stable logical ID and snapshot the exact requested recipe.
 
         Registry separately reserves ownership and a port before backend execution.
@@ -186,7 +186,7 @@ class OperationStore:
         if action not in ("install", "update", "uninstall"):
             raise OperationError("Unsupported Host operation")
         with self.write() as db:
-            if action != "uninstall" and not self._active(db):
+            if action != "uninstall" and not self._runtime_activation_requested(db):
                 raise OperationError("Host runtime is passive or disabling")
             db.execute("INSERT OR IGNORE INTO installations(id) VALUES(?)", (target,))
             installation = db.execute("SELECT * FROM installations WHERE id=?", (target,)).fetchone()
@@ -207,36 +207,36 @@ class OperationStore:
             db.execute("INSERT INTO operations(id,target,action,expected_revision,snapshot,digest,status,phase)"
                        " VALUES(?,?,?,?,?,?,'pending','approval')",
                        (operation_id, target, action, installation["revision"], snapshot, _digest(snapshot)))
-            return self._public(self._operation(db, operation_id))
+            return self._serialize_operation(self._operation_row(db, operation_id))
 
     @staticmethod
-    def _current(db, row):
+    def _request_is_current(db, row):
         installation = db.execute("SELECT * FROM installations WHERE id=?", (row["target"],)).fetchone()
         return (installation is not None and installation["revision"] == row["expected_revision"]
                 and bool(installation["installed"]) == (row["action"] != "install")
                 and _digest(row["snapshot"]) == row["digest"])
 
-    def decide(self, operation_id, digest, *, approve, actor):
+    def decide_request(self, operation_id, digest, *, approve, actor):
         """Internal trusted human authorization, never an agent-callable method."""
         if type(approve) is not bool or actor not in ("manager-pin", "local-operator"):
             raise OperationError("Human authorization required")
         with self.write() as db:
-            row = self._operation(db, operation_id)
-            if row["status"] != "pending" or row["digest"] != digest or not self._current(db, row):
+            row = self._operation_row(db, operation_id)
+            if row["status"] != "pending" or row["digest"] != digest or not self._request_is_current(db, row):
                 raise OperationError("Stale or already decided Host operation")
-            if approve and row["action"] != "uninstall" and not self._active(db):
+            if approve and row["action"] != "uninstall" and not self._runtime_activation_requested(db):
                 raise OperationError("Host runtime is passive or disabling")
             db.execute("UPDATE operations SET status=?,phase=?,decided_by=? WHERE id=?",
                        ("approved" if approve else "rejected", "queued" if approve else "finished",
                         actor, operation_id))
-            return self._public(self._operation(db, operation_id))
+            return self._serialize_operation(self._operation_row(db, operation_id))
 
-    def running(self):
+    def running_operation(self):
         with closing(self.connect()) as db:
             row = db.execute("SELECT * FROM operations WHERE status='running'").fetchone()
-            return self._public(row) if row is not None else None
+            return self._serialize_operation(row) if row is not None else None
 
-    def claim(self):
+    def claim_approved_request(self):
         """Atomically reserve one execution. Interrupted work is not replayed."""
         with self.write() as db:
             if db.execute("SELECT 1 FROM operations WHERE status='running'").fetchone():
@@ -244,41 +244,41 @@ class OperationStore:
             for row in db.execute("SELECT * FROM operations o WHERE status='approved' AND NOT EXISTS "
                                   "(SELECT 1 FROM operations d WHERE d.target=o.target AND d.status='deferred') "
                                   "ORDER BY rowid").fetchall():
-                if not self._current(db, row) or (row["action"] != "uninstall" and not self._active(db)):
+                if not self._request_is_current(db, row) or (row["action"] != "uninstall" and not self._runtime_activation_requested(db)):
                     db.execute("UPDATE operations SET status='cancelled',phase='finished',"
                                "outcome='Stale request or runtime disabled' WHERE id=?", (row["id"],))
                     continue
                 db.execute("UPDATE operations SET status='running',phase='claimed' WHERE id=?", (row["id"],))
-                return self._public(self._operation(db, row["id"]))
+                return self._serialize_operation(self._operation_row(db, row["id"]))
             return None
 
-    def installation(self, target):
+    def installation_record(self, target):
         with closing(self.connect()) as db:
             row = db.execute("SELECT * FROM installations WHERE id=?", (_id(target),)).fetchone()
             if row is None:
                 raise OperationError("Unknown Host installation")
             return dict(row)
 
-    def set_enabled(self, target, enabled):
+    def set_installation_enabled(self, target, enabled):
         if type(enabled) is not bool:
             raise OperationError("Expected boolean activation intent")
         with self.write() as db:
             if db.execute("UPDATE installations SET enabled=? WHERE id=?", (enabled, _id(target))).rowcount != 1:
                 raise OperationError("Unknown Host installation")
 
-    def defer(self, operation_id):
+    def defer_prepared_request(self, operation_id):
         """A fully prepared candidate awaits explicit individual activation."""
         with self.write() as db:
-            row = self._operation(db, operation_id)
+            row = self._operation_row(db, operation_id)
             if row["status"] != "running" or row["phase"] != "prepared" or row["action"] == "uninstall":
                 raise OperationError("Only a prepared deployment can be deferred")
             db.execute("UPDATE operations SET status='deferred',phase='awaiting_activation' WHERE id=?",
                        (operation_id,))
 
-    def claim_deferred(self, target):
+    def claim_deferred_request(self, target):
         """Resume preparation-free cutover on the same serialized worker."""
         with self.write() as db:
-            if not self._active(db):
+            if not self._runtime_activation_requested(db):
                 raise OperationError("Host runtime is passive or disabling")
             if db.execute("SELECT 1 FROM operations WHERE status='running'").fetchone():
                 raise OperationError("Host operation worker is busy")
@@ -286,20 +286,20 @@ class OperationStore:
                              (_id(target),)).fetchone()
             if row is None:
                 return None
-            if not self._current(db, row):
+            if not self._request_is_current(db, row):
                 raise OperationError("Deferred Host operation is stale")
             db.execute("UPDATE installations SET enabled=1 WHERE id=?", (target,))
             db.execute("UPDATE operations SET status='running',phase='prepared' WHERE id=?", (row["id"],))
-            return self._public(self._operation(db, row["id"]))
+            return self._serialize_operation(self._operation_row(db, row["id"]))
 
-    def phase(self, operation_id, phase):
+    def set_operation_phase(self, operation_id, phase):
         with self.write() as db:
-            row = self._operation(db, operation_id)
+            row = self._operation_row(db, operation_id)
             if row["status"] != "running":
                 raise OperationError("Operation is not running")
             db.execute("UPDATE operations SET phase=? WHERE id=?", (phase, operation_id))
 
-    def finish(self, operation_id, *, committed, outcome):
+    def record_outcome(self, operation_id, *, committed, outcome):
         """Catch up after authoritative Registry commit or verified rollback.
 
         The trusted executor must derive committed from Registry's durable
@@ -309,14 +309,14 @@ class OperationStore:
             raise OperationError("Expected verified deployment outcome")
         status = "succeeded" if committed else "failed"
         with self.write() as db:
-            row = self._operation(db, operation_id)
+            row = self._operation_row(db, operation_id)
             if row["status"] == status:
-                return self._public(row)
-            if row["status"] != "running" or not self._current(db, row):
+                return self._serialize_operation(row)
+            if row["status"] != "running" or not self._request_is_current(db, row):
                 raise OperationError("Operation is stale or not running")
             if committed:
                 db.execute("UPDATE installations SET revision=revision+1,installed=? WHERE id=?",
                            (row["action"] != "uninstall", row["target"]))
             db.execute("UPDATE operations SET status=?,phase='finished',outcome=? WHERE id=?",
                        (status, outcome, operation_id))
-            return self._public(self._operation(db, operation_id))
+            return self._serialize_operation(self._operation_row(db, operation_id))

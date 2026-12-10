@@ -135,7 +135,7 @@ async def execute(tool_id, profile, arguments, *, read_only=False, lookup, contr
     if row is None:
         raise RegistryAccessDenied("Tool is unavailable for this access profile")
     if row["host_owned"]:
-        async with admission.call(row, tool_id, profile, lookup) as current:
+        async with admission.admit_call(row, tool_id, profile, lookup) as current:
             return await _execute_row(current, profile, arguments, read_only=read_only,
                                       control=control, upstream_transport=upstream_transport,
                                       record_health=record_health)

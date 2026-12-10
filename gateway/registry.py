@@ -305,7 +305,7 @@ class Registry:
             raise RegistryError(str(exc)) from exc
         with (self._connect() if _db is None else nullcontext(_db)) as db:
             row = db.execute("SELECT kind,url FROM sources WHERE id=?", (source_id,)).fetchone()
-            if host_deployments.owned(db, source_id) is not None:
+            if host_deployments.find_owned_source(db, source_id) is not None:
                 raise RegistryConflict("Host-owned source cannot be registered as an add-on")
             if row is None or row["kind"] != "http" or row["url"] != mcp_url:
                 raise RegistryError("Managed add-on MCP source mismatch")
@@ -524,7 +524,7 @@ class Registry:
             if _db is None:
                 db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
-            hosted = host_deployments.owned(db, source_id)
+            hosted = host_deployments.find_owned_source(db, source_id)
             if hosted is not None and (
                     (url is not None and url != row["url"]) or auth_type not in (None, "none")
                     or bearer_token is not None or (trusted is not _UNSET and trusted is not False)
@@ -658,7 +658,7 @@ class Registry:
             row = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
             if row is None:
                 raise RegistryError("Unknown upstream")
-            if host_deployments.owned(db, source_id) is not None:
+            if host_deployments.find_owned_source(db, source_id) is not None:
                 raise RegistryConflict("Host-owned source cannot be deleted; uninstall the installation")
             if row["kind"] not in ("http", "http-get") or source_id in {"local", "switchboard"}:
                 raise RegistryError("Built-in upstreams cannot be deleted")
@@ -714,7 +714,7 @@ class Registry:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
-            if host_deployments.owned(db, source_id) is not None:
+            if host_deployments.find_owned_source(db, source_id) is not None:
                 raise RegistryConflict("Host-owned source cannot be rebound")
             if current is None or current["kind"] != "http":
                 raise RegistryError("Only an existing HTTP source can be rebound")

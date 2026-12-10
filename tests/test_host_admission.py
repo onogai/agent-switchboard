@@ -21,8 +21,8 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.r = Registry.provision(Path(self.temp.name) / "gateway.sqlite3", private_unattended=False)
-        hd.reserve(self.r._connect, "example", "/mcp")
-        first = hd.begin(self.r._connect, "example", "a"*32, "a"*32)
+        hd.reserve_source(self.r._connect, "example", "/mcp")
+        first = hd.begin_cutover(self.r._connect, "example", "a"*32, "a"*32)
         self.commit(first)
         self.r.set_tool("example/status", {"review": True, "grants": ["interactive"]})
         self.r.set_source("unrelated", url="http://unrelated.test/mcp")
@@ -33,7 +33,7 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         candidate = {"operation_id": state["operation_id"], "generation": state["generation"],
                      "version": state["candidate_version"]}
         self.assertTrue(self.r._store_discovery({"id": "example"}, [descriptor()], deployment=candidate))
-        hd.open_committed(self.r._connect, "example", candidate)
+        hd.open_committed_gate(self.r._connect, "example", candidate)
 
     async def test_lookup_before_swap_cannot_reach_replacement(self):
         looked_up, resume = threading.Event(), threading.Event()
@@ -52,8 +52,8 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(self.r._call_impl("example/status", "interactive", {}))
             try:
                 self.assertTrue(await asyncio.to_thread(looked_up.wait, 5))
-                state = await self.r.host_admission.begin("example", "b"*32, "b"*32)
-                await self.r.host_admission.drain("example", timeout=.1)
+                state = await self.r.host_admission.begin_cutover("example", "b"*32, "b"*32)
+                await self.r.host_admission.drain_calls("example", timeout=.1)
                 self.commit(state)
             finally:
                 resume.set()
@@ -73,11 +73,11 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(self.r._call_impl("example/status", "interactive", {}))
             try:
                 await asyncio.wait_for(entered.wait(), 5)
-                await self.r.host_admission.begin("example", "c"*32, "c"*32)
+                await self.r.host_admission.begin_cutover("example", "c"*32, "c"*32)
                 with self.assertRaises(RegistryAccessDenied):
                     await self.r._call_impl("example/status", "interactive", {})
                 self.assertEqual(await self.r._call_impl("unrelated/status", "interactive", {}), "unrelated-ok")
-                await self.r.host_admission.drain("example", timeout=.01)
+                await self.r.host_admission.drain_calls("example", timeout=.01)
                 with self.assertRaises(asyncio.CancelledError):
                     await task
             finally:

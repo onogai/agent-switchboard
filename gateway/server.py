@@ -11,7 +11,7 @@ from starlette.routing import Mount, Route
 
 from gateway.discovery_loop import refresh_loop
 from gateway.host_executor import HostExecutor
-from gateway.host_deployments import all_deployments
+from gateway.host_deployments import list_deployments
 from gateway.host_operations import OperationStore
 from gateway.profile_dispatch import ProfileDispatcher
 from gateway.ingress import IngressMiddleware
@@ -39,7 +39,7 @@ async def lifespan(_app):
     await registry.refresh_on_startup()
     refresh_task = asyncio.create_task(refresh_loop(registry))
     host_store = OperationStore.for_registry(registry)
-    has_host_state = host_store.path.exists() or bool(await asyncio.to_thread(all_deployments, registry._connect))
+    has_host_state = host_store.path.exists() or bool(await asyncio.to_thread(list_deployments, registry._connect))
     host_task = (asyncio.create_task(HostExecutor(registry, host_store).run_isolated())
                  if has_host_state else None)
     # Starlette does not start the lifespans of mounted sub-applications.

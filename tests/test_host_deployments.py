@@ -23,10 +23,10 @@ class HostDeploymentTests(unittest.TestCase):
         self.r = Registry.provision(Path(self.temp.name) / "gateway.sqlite3", private_unattended=False)
 
     def reserve(self):
-        return hd.reserve(self.r._connect, "example", "/mcp")
+        return hd.reserve_source(self.r._connect, "example", "/mcp")
 
     def begin(self, suffix):
-        row = hd.begin(self.r._connect, "example", suffix*32, suffix*32)
+        row = hd.begin_cutover(self.r._connect, "example", suffix*32, suffix*32)
         return {"operation_id": row["operation_id"], "generation": row["generation"],
                 "version": row["candidate_version"]}
 
@@ -41,7 +41,7 @@ class HostDeploymentTests(unittest.TestCase):
         self.reserve()
         first = self.begin("a")
         self.assertTrue(self.commit(first))
-        hd.open_committed(self.r._connect, "example", first)
+        hd.open_committed_gate(self.r._connect, "example", first)
         self.r.set_tool("example/status", {"review": True, "grants": ["interactive"]})
         return first
 
@@ -52,7 +52,7 @@ class HostDeploymentTests(unittest.TestCase):
         self.assertEqual(self.source()["trusted"], 0)
         self.r.set_source("foreign", url="http://example.test/mcp")
         with self.assertRaises(RegistryError):
-            hd.reserve(self.r._connect, "foreign", "/mcp")
+            hd.reserve_source(self.r._connect, "foreign", "/mcp")
         with self.assertRaises(RegistryError):
             self.r.set_source("example", url="http://other.test/mcp")
         with self.assertRaises(RegistryError):
@@ -72,21 +72,21 @@ class HostDeploymentTests(unittest.TestCase):
         self.assertEqual(self.r._refresh_sources({"example"}), [])
         self.assertFalse(self.r._store_discovery(stale, [descriptor(["id"])]))
         self.assertFalse(self.commit(previous))
-        with patch.object(hd, "commit_candidate", side_effect=RuntimeError("crash before commit")):
+        with patch.object(hd, "commit_candidate_marker", side_effect=RuntimeError("crash before commit")):
             with self.assertRaises(RuntimeError):
                 self.commit(candidate, descriptor(["id"]))
-        state = hd.get(self.r._connect, "example")
+        state = hd.get_deployment(self.r._connect, "example")
         self.assertEqual(state["committed_operation"], previous["operation_id"])
         self.assertEqual(next(t for t in self.r.tools() if t["id"] == "example/status")["status"], "active")
         with self.assertRaises(RegistryError):
-            hd.open_committed(self.r._connect, "example", candidate)
+            hd.open_committed_gate(self.r._connect, "example", candidate)
         self.assertTrue(self.commit(candidate, descriptor(["id"])))
-        state = hd.get(self.r._connect, "example")
+        state = hd.get_deployment(self.r._connect, "example")
         self.assertEqual(state["committed_operation"], candidate["operation_id"])
         self.assertTrue(state["gate_closed"])
         self.assertEqual(next(t for t in self.r.tools() if t["id"] == "example/status")["status"], "review")
         self.assertFalse(self.commit(candidate))
-        hd.open_committed(self.r._connect, "example", candidate)
+        hd.open_committed_gate(self.r._connect, "example", candidate)
         self.assertIsNone(self.r.public_tool("example_status", "interactive"))
         self.assertFalse(self.r._store_discovery(stale, [descriptor()]))
 
@@ -96,7 +96,7 @@ class HostDeploymentTests(unittest.TestCase):
         self.r.set_source("example", enabled=False)
         restore = {**candidate, "version": previous["version"]}
         self.assertTrue(self.r._store_discovery(self.source(), [descriptor()], restore=restore))
-        row = hd.get(self.r._connect, "example")
+        row = hd.get_deployment(self.r._connect, "example")
         self.assertEqual(row["committed_operation"], previous["operation_id"])
         self.assertEqual(row["committed_version"], previous["version"])
         self.assertFalse(row["gate_closed"])
@@ -108,15 +108,15 @@ class HostDeploymentTests(unittest.TestCase):
     def test_removal_preserves_intent_and_allows_reinstall(self):
         self.initial()
         removal = self.begin("b")
-        hd.commit_removal(self.r._connect, "example", removal)
+        hd.commit_uninstall(self.r._connect, "example", removal)
         self.assertFalse(self.source()["enabled"])
-        self.assertTrue(hd.get(self.r._connect, "example")["gate_closed"])
+        self.assertTrue(hd.get_deployment(self.r._connect, "example")["gate_closed"])
         self.assertIsNone(self.r.public_tool("example_status", "interactive"))
         self.r.set_source("example", enabled=False)
         self.assertEqual(self.reserve()["port"], 8100)
         candidate = self.begin("c")
         self.assertTrue(self.commit(candidate))
-        hd.open_committed(self.r._connect, "example", candidate)
+        hd.open_committed_gate(self.r._connect, "example", candidate)
         self.assertFalse(self.source()["enabled"])
         self.r.set_source("example", enabled=True)
         self.assertIsNotNone(self.r.public_tool("example_status", "interactive"))
@@ -127,7 +127,7 @@ class HostDeploymentTests(unittest.TestCase):
         self.r.set_source("example", enabled=False)
         self.assertTrue(self.commit(candidate))
         self.assertFalse(self.source()["enabled"])
-        hd.open_committed(self.r._connect, "example", candidate)
+        hd.open_committed_gate(self.r._connect, "example", candidate)
         self.assertIsNone(self.r.public_tool("example_status", "interactive"))
         self.r.set_source("example", enabled=True)
         self.assertIsNotNone(self.r.public_tool("example_status", "interactive"))

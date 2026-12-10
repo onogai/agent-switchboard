@@ -111,16 +111,16 @@ def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, depl
         current = db.execute("SELECT revision,enabled,trusted FROM sources WHERE id=?", (source_id,)).fetchone()
         if current is None:
             return False
-        owned = host_deployments.owned(db, source_id)
+        owned = host_deployments.find_owned_source(db, source_id)
         if deployment is not None and restore is not None:
             raise RegistryError("Conflicting deployment discovery modes")
         if restore is not None:
-            if not host_deployments.matches_restore(owned, restore) or current["trusted"] != 0:
+            if not host_deployments.matches_authoritative_restore(owned, restore) or current["trusted"] != 0:
                 return False
         elif deployment is not None:
             # Only the trusted executor supplies the current candidate identity.
             # Operator enabled state is independent of deployment discovery.
-            if not host_deployments.matches_candidate(owned, deployment) or current["trusted"] != 0:
+            if not host_deployments.matches_pending_candidate(owned, deployment) or current["trusted"] != 0:
                 return False
         elif (not current["enabled"]
               or ("revision" in source and current["revision"] != source["revision"])
@@ -218,9 +218,9 @@ def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, depl
                        "catalog_checked_at=?,catalog_revision=revision WHERE id=?",
                        (_now(), _now(), source_id))
         if deployment is not None:
-            host_deployments.commit_candidate(db, source_id, deployment)
+            host_deployments.commit_candidate_marker(db, source_id, deployment)
         elif restore is not None:
-            host_deployments.finish_restore(db, source_id, restore)
+            host_deployments.commit_restore(db, source_id, restore)
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("Host reconciliation deadline exceeded")
     return True

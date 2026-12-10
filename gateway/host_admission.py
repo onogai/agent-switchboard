@@ -21,7 +21,7 @@ class HostAdmission:
         return self.locks.setdefault(source_id, asyncio.Lock())
 
     @asynccontextmanager
-    async def call(self, row, tool_id, profile, lookup):
+    async def admit_call(self, row, tool_id, profile, lookup):
         source_id = row["source_id"]
         # Re-authorize under the same per-source lock used to close the gate.
         async with self._lock(source_id):
@@ -40,18 +40,18 @@ class HostAdmission:
             if not lease.done():
                 lease.set_result(None)
 
-    async def begin(self, source_id, operation_id, candidate_version):
+    async def begin_cutover(self, source_id, operation_id, candidate_version):
         async with self._lock(source_id):
-            return await asyncio.to_thread(host_deployments.begin, self.connect,
+            return await asyncio.to_thread(host_deployments.begin_cutover, self.connect,
                                            source_id, operation_id, candidate_version)
 
-    async def close(self, source_id):
+    async def close_gate(self, source_id):
         async with self._lock(source_id):
             return await asyncio.to_thread(host_deployments.close_gate, self.connect, source_id)
 
-    async def drain(self, source_id, *, timeout=30, cancel_timeout=5):
+    async def drain_calls(self, source_id, *, timeout=30, cancel_timeout=5):
         async with self._lock(source_id):
-            state = await asyncio.to_thread(host_deployments.get, self.connect, source_id)
+            state = await asyncio.to_thread(host_deployments.get_deployment, self.connect, source_id)
             if not state["gate_closed"]:
                 raise RegistryConflict("Close the deployment gate before draining")
             calls = dict(self.inflight.get(source_id, {}))
