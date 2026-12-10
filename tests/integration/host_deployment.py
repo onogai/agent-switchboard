@@ -61,13 +61,13 @@ async def main():
     headers = {"Authorization": "Bearer " + Registry().private_profile_token("unattended")}
     async with Client(StreamableHttpTransport("http://127.0.0.1:8767/mcp", headers=headers), timeout=15) as client:
         try:
-            result = await client.call_tool(sys.argv[1] + "_increment", {})
+            result = await client.call_tool(sys.argv[1] + "_increment", json.loads(sys.argv[3]))
         except ToolError:
-            if len(sys.argv) != 3 or sys.argv[2] != "denied":
+            if sys.argv[2] != "denied":
                 raise
             print(json.dumps("denied"))
         else:
-            assert len(sys.argv) == 2, "Gated tool executed"
+            assert sys.argv[2] == "call", "Unavailable tool executed"
             print(json.dumps(result.content[0].text))
 
 asyncio.run(main())
@@ -156,18 +156,24 @@ def grant(target):
     command("docker", "exec", container("mcp"), "python", "-c", GRANT, target)
 
 
-def call_tool(target, expected):
-    value = command("docker", "exec", container("mcp"), "python", "-c", CALL, target)
+def call_tool(target, expected, arguments=None):
+    value = command("docker", "exec", container("mcp"), "python", "-c", CALL,
+                    target, "call", json.dumps(arguments or {}))
     require(json.loads(value.stdout) == expected, "Unexpected actual Gateway MCP result")
     print("PASS: real Gateway dispatch " + target + " -> " + expected, flush=True)
+
+
+def unavailable_tool(target, arguments=None):
+    value = command("docker", "exec", container("mcp"), "python", "-c", CALL,
+                    target, "denied", json.dumps(arguments or {}))
+    require(json.loads(value.stdout) == "denied", "Unavailable call was not denied")
+    print("PASS: real Gateway dispatch blocked for " + target, flush=True)
 
 
 def denied(target):
     row = manage("inspect-installation", target)
     require(row["deployment"]["gate_closed"] == 1, "Unavailable source gate open")
-    value = command("docker", "exec", container("mcp"), "python", "-c", CALL, target, "denied")
-    require(json.loads(value.stdout) == "denied", "Gated call was not denied")
-    print("PASS: real Gateway dispatch blocked for " + target, flush=True)
+    unavailable_tool(target)
 
 
 def logical_lifecycle():
@@ -233,6 +239,7 @@ def logical_lifecycle():
 GIT_FIXTURE_REPO = "https://github.com/onogai/agent-switchboard-shared.git"
 GIT_FIXTURE_V1 = "7aff1a3cf9f531dce890975aa03c75a0b8f76242"
 GIT_FIXTURE_V2 = "6be3407190ac34c96080113ef2abb5993550b7ba"
+GIT_FIXTURE_V3 = "c2aa1d73838032191509c9472b05619e36986f51"
 
 
 def git_version(target, revision, transport, action, *, expected="succeeded"):
@@ -326,13 +333,13 @@ def crash_recovery():
     target = "githttp"
     manager = "infrastructure_admin"
     core_id = container("mcp")
-    recipe = {"repository": GIT_FIXTURE_REPO, "commit": GIT_FIXTURE_V1,
+    recipe = {"repository": GIT_FIXTURE_REPO, "commit": GIT_FIXTURE_V3,
               "recipe": "python-requirements", "transport": "http",
               "command": ["python", "${APP_DIR}/mcp_fixture.py"],
               "env": {"FIXTURE_TRANSPORT": "streamable-http"}}
     for boundary, exit_code, status, result in (
         ("before", 73, "failed", "v2:5"),
-        ("after", 74, "succeeded", "v1:6"),
+        ("after", 74, "succeeded", "v3:6"),
     ):
         old = manage("inspect-installation", target)
         manage("recipe-put", target, body=recipe)
@@ -369,7 +376,18 @@ def crash_recovery():
                 "Recovery changed authoritative identity")
         require(command("docker", "exec", container(HOST_SERVICE), "stat", "-c", "%i", app).stdout.strip() == inode,
                 "Recovery rebuilt authoritative application")
-        call_tool(target, result)
+        if boundary == "after":
+            # The incompatible candidate has committed, but its old approval
+            # must not authorize the changed schema, even with the gate open.
+            command("docker", "exec", container("mcp"), "python", "-c",
+                           "from gateway.registry import Registry; "
+                           "assert Registry().public_tool('githttp_increment','unattended') is None")
+            unavailable_tool(target, {"amount": 1})
+            grant(target)  # ordinary new contract review; not a deployment approval
+            call_tool(target, result, {"amount": 1})
+            print("PASS: incompatible contract requires normal review after commit", flush=True)
+        else:
+            call_tool(target, result)  # original contract and grant survive rollback
         for peer in ("httpfixture", "stdiofixture", "gitstdio"):
             wait_gate(peer)
         print("PASS: abrupt worker exit " + boundary + " SQLite commit; normal Gateway startup recovery", flush=True)
@@ -418,6 +436,23 @@ def manager_acceptance():
     call_tool("uifixture", "v1:1")
     client.pin({"current_pin": PIN1, "new_pin": None, "confirm": True})
     print("PASS: live Manager immutable PIN approval, CSRF, digest and actual installation", flush=True)
+
+    # Operator source policy is not the deployment gate or process intent.
+    def source_enabled(enabled):
+        command("docker", "exec", container("mcp"), "python", "-c",
+                "import sys; from gateway.registry import Registry; "
+                "Registry().set_source('uifixture', enabled=sys.argv[1]=='true')",
+                str(enabled).lower())
+    source_enabled(False)
+    unavailable_tool("uifixture")
+    git_version("uifixture", GIT_FIXTURE_V2, "http", "update")
+    row = wait_gate("uifixture")
+    require(not row["source_enabled"] and row["installation"]["enabled"],
+            "Update changed independent operator source policy")
+    unavailable_tool("uifixture")
+    source_enabled(True)
+    call_tool("uifixture", "v2:2")
+    print("PASS: operator-disabled Registry source remains disabled after verified update", flush=True)
 
 
 def resource_sample(label):
@@ -676,7 +711,7 @@ def main():
                 wait_gate("httpfixture")
                 call_tool("httpfixture", "v5:9")
                 wait_gate("githttp")
-                call_tool("githttp", "v1:7")
+                call_tool("githttp", "v3:7", {"amount": 1})
                 network_checks()
                 physical_stop()
                 daemon_restart()

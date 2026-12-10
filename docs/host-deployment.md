@@ -182,8 +182,9 @@ owned disposable project.
   covers actual checkout, isolated Python dependencies, HTTP/stdio, failed preparation,
   update and reinstall through the normal approved pipeline.
 - Test-only worker exits inside the real SQLite commit transaction and after
-  commit before gate opening; normal Gateway startup restores the authoritative
-  version without rebuilding it.
+  commit before gate opening with an incompatible candidate. Normal Gateway
+  startup restores the authoritative version without rebuilding it; the new
+  contract requires ordinary review only after commit.
 - Live Manager HTTP PIN/CSRF/digest approval and a Chromium approval test
   (CI uses a disposable browser container).
 - Real Git update call probes report elapsed update time and last-old to
@@ -192,4 +193,5 @@ owned disposable project.
 - Separate third-party compatibility workflow installs the pinned Coches,
   YouTube and Maverick recipes and calls one representative read-only tool each.
   External provider failures are reported separately from the deterministic suite.
-- Full VM reboot remains an external two-boot test; see the reboot runbook.
+- Full VM reboot remains an external two-boot test; see
+  [the reboot runbook](host-reboot-acceptance.md).
