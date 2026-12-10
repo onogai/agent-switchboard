@@ -321,12 +321,16 @@ def deploy(*, name=None, repository=None, ref=None, exact=False, ui_title=None,
            dry_run=False) -> None:
     """Deploy the selected revision. No previous manifest or checkout required."""
     fresh = repository is not None
+    if exact and ref is not None:
+        raise AddonError("Cannot override ref for an exact redeploy; use update")
     uid, gid = deployment_context()
     if not fresh:
         name = contract.instance_name(name)
         instance = contract.instance_directory(core.STATE, name)
         selection = contract.load_selection(instance)
-        repository, ref = selection["repository"], selection["ref"]
+        repository = selection["repository"]
+        if ref is None:
+            ref = selection["ref"]
         state = contract.state_directory(instance)
     else:
         selection = {}
@@ -355,7 +359,7 @@ def deploy(*, name=None, repository=None, ref=None, exact=False, ui_title=None,
             selection["ui_title"] = ui_title
         selection = contract.validate_selection(selection)
         if dry_run:
-            print(f"{name}: selected {chosen[:12]} (dry run; no deployment changes)")
+            print(f"{name}: selected {chosen[:12]} ({ref}; dry run; no deployment changes)")
             return
         if fresh:
             instance = contract.instance_directory(core.STATE, name, create=True)
@@ -509,6 +513,8 @@ def main(argv=None) -> int:
         p = sub.add_parser(action)
         p.add_argument("name")
         p.add_argument("--dry-run", action="store_true")
+        if action == "update":
+            p.add_argument("--ref", help="Switch to this Git branch or tag")
     for action in ("start", "stop", "restart", "logs"):
         sub.add_parser(action).add_argument("name")
     remove = sub.add_parser("uninstall")
@@ -529,7 +535,8 @@ def main(argv=None) -> int:
             if args.action == "install":
                 deploy(name=args.name, repository=args.repository, ref=args.ref, ui_title=args.ui_title)
             elif args.action in {"update", "redeploy"}:
-                deploy(name=args.name, exact=args.action == "redeploy", dry_run=args.dry_run)
+                deploy(name=args.name, ref=getattr(args, "ref", None),
+                       exact=args.action == "redeploy", dry_run=args.dry_run)
             elif args.action == "uninstall":
                 uninstall(args.name, yes=args.yes, purge_data=args.purge_data,
                           confirm_purge=args.confirm_purge, dry_run=args.dry_run)

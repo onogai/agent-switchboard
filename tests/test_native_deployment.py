@@ -1,5 +1,5 @@
 """Unified deployment lifecycle: filesystem and orchestration without Docker."""
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 import tempfile
 import json
@@ -110,6 +110,52 @@ class NativeDeploymentTests(unittest.TestCase):
         self.assertEqual((self.state / "retained").read_text(), A)
         self.assertEqual(self.script.call_count, 1)
         self.assertEqual(self.remove_rows.call_count, 1)
+
+    def test_switch_ref_preview_update_and_exact_retry(self):
+        deploy.deploy(repository=REPO, ref="feature/test")
+        old = contract.load_selection(self.instance)
+        self.tip = B
+        deploy.deploy(name="native", ref="main", dry_run=True)
+        self.assertEqual(self.fetch.call_args.args[1], "main")
+        self.assertEqual(contract.load_selection(self.instance), old)
+        self.assertEqual(self.script.call_count, 1)
+        self.assertEqual(self.remove_rows.call_count, 1)
+
+        self.fail_script = True
+        with self.assertRaises(deploy.AddonError):
+            deploy.deploy(name="native", ref="main")
+        selected = contract.load_selection(self.instance)
+        self.assertEqual((selected["ref"], selected["commit"]), ("main", B))
+        self.tip = "c" * 40
+        self.fail_script = False
+        deploy.deploy(name="native", exact=True)
+        self.assertEqual(self.fetch.call_args.args[1], "main")
+        self.assertEqual(self.fetch.call_args.kwargs["commit"], B)
+
+        deploy.deploy(name="native")
+        self.assertEqual(self.fetch.call_args.args[1], "main")
+        self.assertEqual(contract.load_selection(self.instance)["commit"], self.tip)
+
+    def test_ref_override_failed_checkout_preserves_selection(self):
+        deploy.deploy(repository=REPO, ref="feature/test")
+        old = contract.load_selection(self.instance)
+        self.fetch.side_effect = deploy.AddonError("missing ref")
+        with self.assertRaisesRegex(deploy.AddonError, "missing ref"):
+            deploy.deploy(name="native", ref="missing")
+        self.assertEqual(contract.load_selection(self.instance), old)
+        self.assertEqual(self.remove_rows.call_count, 1)
+
+    def test_update_cli_forwards_ref_and_redeploy_rejects_it(self):
+        with patch.object(deploy.core, "select_state_root"), \
+             patch.object(deploy, "lifecycle_lock", return_value=nullcontext()), \
+             patch.object(deploy, "deploy") as run:
+            self.assertEqual(deploy.main(["update", "native", "--ref", "main", "--dry-run"]), 0)
+            run.assert_called_once_with(name="native", ref="main", exact=False, dry_run=True)
+            with self.assertRaises(SystemExit) as exc:
+                deploy.main(["redeploy", "native", "--ref", "main"])
+            self.assertEqual(exc.exception.code, 2)
+        with self.assertRaisesRegex(deploy.AddonError, "Cannot override ref"):
+            deploy.deploy(name="native", ref="main", exact=True)
 
     def test_uninstall_archives_and_dry_run_does_not_mutate(self):
         deploy.deploy(repository=REPO)

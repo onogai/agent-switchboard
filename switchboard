@@ -24,7 +24,7 @@ case "${1:-}" in
   addon)
     shift
     case "${1:-}" in
-      install|logs|restart|update|redeploy|uninstall|start|stop)
+      install|list|logs|restart|update|redeploy|uninstall|start|stop)
         require_shared
         exec python3 -m installer.addon_deployment ${root_args[@]+"${root_args[@]}"} "$@"
         ;;
@@ -34,7 +34,7 @@ case "${1:-}" in
         ;;
       *)
         echo "Usage: ./switchboard addon <git-url> [--ref BRANCH] [--name NAME]" >&2
-        echo "       ./switchboard addon {install|logs|restart|update|redeploy|start|stop|uninstall} ..." >&2
+        echo "       ./switchboard addon {install|list|logs|restart|update|redeploy|start|stop|uninstall} ..." >&2
         exit 2
         ;;
     esac

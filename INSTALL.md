@@ -89,7 +89,15 @@ git submodule update --init --recursive
 ./switchboard doctor
 ```
 
-Update an add-on independently with `./switchboard addon update NAME` (add `--dry-run` to preview).
+List installed add-ons and their selected Git revisions with `./switchboard addons`
+(or `./switchboard addon list`). Update an add-on independently with
+`./switchboard addon update NAME`. By default this follows the previously selected
+branch or tag. To switch an existing instance to another ref, use
+`./switchboard addon update NAME --ref main`. Add `--dry-run` to preview the
+selected ref and commit without changing deployment state. A real update saves
+the new ref and exact commit before deployment, retaining persistent data. If
+deployment fails after that point, `./switchboard addon redeploy NAME` retries
+the selected exact commit; it does not follow a moving branch.
 
 Persistent state lives outside the checkout in a sibling directory, `switchboard-state`, by default. It contains databases, credentials, the encryption key and separate add-on state. Preserve the entire directory in private infrastructure-owned backups. Do not delete state or regenerate keys to repair an installation.
 
