@@ -10,7 +10,7 @@ from starlette.responses import RedirectResponse, JSONResponse
 from starlette.routing import Mount, Route
 
 from gateway.discovery_loop import refresh_loop
-from gateway.host_executor import HostExecutor
+from gateway.host_worker import HostWorker
 from gateway.host_deployments import list_deployments, fence_physical_transition
 from gateway.host_physical import read_physical_state
 from gateway.host_operations import OperationStore
@@ -45,7 +45,7 @@ async def lifespan(_app):
     refresh_task = asyncio.create_task(refresh_loop(registry))
     host_store = OperationStore.for_registry(registry)
     has_host_state = host_store.path.exists() or bool(await asyncio.to_thread(list_deployments, registry._connect))
-    host_task = (asyncio.create_task(HostExecutor(registry, host_store).run_isolated())
+    host_task = (asyncio.create_task(HostWorker(registry, host_store).run_isolated())
                  if has_host_state else None)
     # Starlette does not start the lifespans of mounted sub-applications.
     async with AsyncExitStack() as stack:

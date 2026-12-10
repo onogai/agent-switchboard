@@ -159,12 +159,13 @@ class OperationStore:
             "SELECT 1 FROM lifecycle_requests WHERE target IS NULL AND status IN ('queued','running')"
         ).fetchone()
 
-    @staticmethod
-    def _lifecycle_target(db, target):
-        return db.execute(
-            "SELECT i.*, (SELECT o.id FROM operations o WHERE o.target=i.id "
-            "AND o.status='deferred' AND o.action IN ('install','update')) AS deferred_operation "
-            "FROM installations i WHERE i.id=?", (_id(target),)).fetchone()
+    _LIFECYCLE_TARGETS = ("SELECT i.*, (SELECT o.id FROM operations o WHERE o.target=i.id "
+                          "AND o.status='deferred' AND o.action IN ('install','update')) AS deferred_operation "
+                          "FROM installations i")
+
+    @classmethod
+    def _lifecycle_target(cls, db, target):
+        return db.execute(cls._LIFECYCLE_TARGETS + " WHERE i.id=?", (_id(target),)).fetchone()
 
     def lifecycle_target(self, target):
         with closing(self.connect()) as db:
@@ -342,7 +343,7 @@ class OperationStore:
 
     def list_installations(self):
         with closing(self.connect()) as db:
-            return [dict(self._lifecycle_target(db, row["id"])) for row in db.execute("SELECT id FROM installations ORDER BY id")]
+            return [dict(row) for row in db.execute(self._LIFECYCLE_TARGETS + " ORDER BY i.id")]
 
     def running_operation(self):
         with closing(self.connect()) as db:

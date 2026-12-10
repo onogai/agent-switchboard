@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from gateway import host_deployments as hd
 from gateway.host_executor import HostExecutor
+from gateway.host_worker import HostWorker
 from gateway.host_operations import OperationStore
 from gateway.host_management import HostManagement
 from gateway.registry import Registry
@@ -114,6 +115,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.management.put_recipe("example", self.recipe)
         self.backend = Backend()
         self.e = Executor(self.r, self.store, self.backend, readiness=.5, reconcile=1, drain=.01)
+        self.w = HostWorker(self.r, self.store, executor=self.e)
 
     def approved(self, action):
         op = self.management.create_request(action, "example", None if action == "uninstall" else "example")
@@ -122,7 +124,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
 
     async def initial(self):
         op = self.approved("install")
-        await self.e.execute(op)
+        await self.w.execute(op)
         self.assertEqual(self.store.get_operation(op["id"])["status"], "succeeded")
         self.r.set_tool("example/status", {"review": True, "grants": ["interactive"]})
         return op
@@ -137,11 +139,11 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         old = await self.initial()
         port = self.state()["port"]
         self.store.queue_lifecycle("stop", "example")
-        await self.e.lifecycle.process_next()
+        await self.w.process_next_lifecycle()
         remove = self.approved("uninstall")
-        await self.e.execute(remove)
+        await self.w.execute(remove)
         candidate = self.approved("install")
-        await self.e.execute(candidate)
+        await self.w.execute(candidate)
         self.assertEqual("deferred", self.store.get_operation(candidate["id"])["status"])
         record = self.store.lifecycle_target("example")
         self.assertFalse(record["installed"])
@@ -149,7 +151,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidate["id"], record["deferred_operation"])
         self.assertFalse(self.granted())
         self.store.queue_lifecycle("start", "example")
-        await self.e.lifecycle.process_next()
+        await self.w.process_next_lifecycle()
         self.assertEqual("succeeded", self.store.lifecycle_requests()[0]["status"])
         self.assertEqual("succeeded", self.store.get_operation(candidate["id"])["status"])
         self.assertEqual(port, self.state()["port"])
@@ -160,7 +162,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.backend.prepare_started = asyncio.Event()
         self.backend.prepare_release = asyncio.Event()
         op = self.approved("update")
-        task = asyncio.create_task(self.e.execute(op))
+        task = asyncio.create_task(self.w.execute(op))
         try:
             await asyncio.wait_for(self.backend.prepare_started.wait(), 2)
             self.assertTrue(self.granted())
@@ -178,7 +180,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
                                           "migration_warning": "Irreversible schema migration"})
         op = self.approved("update")
         with patch.object(hd, "commit_candidate_marker", side_effect=RuntimeError("commit failed")):
-            await self.e.execute(op)
+            await self.w.execute(op)
         self.assertTrue(self.state()["gate_closed"])
         self.assertEqual(self.state()["committed_version"], old["id"])
         self.assertEqual(self.backend.rows["example"]["version"], op["id"])
@@ -194,7 +196,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         op = self.approved("update")
         self.backend.fail_select = old["id"]
         with patch.object(hd, "commit_candidate_marker", side_effect=RuntimeError("commit failed")):
-            await self.e.execute(op)
+            await self.w.execute(op)
         self.assertEqual(self.store.get_operation(op["id"])["status"], "failed")
         self.assertIn("recovery failed", self.store.get_operation(op["id"])["outcome"])
         self.assertTrue(self.state()["gate_closed"])
@@ -209,10 +211,10 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         op = self.approved("update")
         with patch.object(hd, "commit_candidate_marker", side_effect=Interrupted):
             with self.assertRaises(Interrupted):
-                await self.e.execute(op)
+                await self.w.execute(op)
         self.store.set_runtime_intent(False)
         await self.backend.request("/runtime", {"enabled": False})
-        await self.e.recover_interrupted_operation()
+        await self.w.recover_interrupted_operation()
         self.assertTrue(self.state()["gate_closed"])
         row = self.backend.rows["example"]
         self.assertEqual(row["version"], old["id"])
@@ -229,7 +231,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.backend.prepare_started = asyncio.Event()
         self.backend.prepare_release = asyncio.Event()
         op = self.approved("update")
-        task = asyncio.create_task(self.e.execute(op))
+        task = asyncio.create_task(self.w.execute(op))
         try:
             await asyncio.wait_for(self.backend.prepare_started.wait(), 2)
             request = self.store.queue_lifecycle("disable")
@@ -246,7 +248,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.state()["gate_closed"])
         self.assertFalse(self.granted())
         self.store.queue_lifecycle("enable")
-        self.assertTrue(await self.e.lifecycle.process_next())
+        self.assertTrue(await self.w.process_next_lifecycle())
         self.assertEqual(self.store.lifecycle_requests()[0]["status"], "succeeded")
         self.assertTrue(self.granted())
         self.assertEqual(self.backend.rows["example"]["version"], old["id"])
@@ -254,15 +256,15 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
     async def test_individual_lifecycle_defers_and_activates_update(self):
         old = await self.initial()
         self.store.queue_lifecycle("stop", "example")
-        await self.e.lifecycle.process_next()
+        await self.w.process_next_lifecycle()
         self.assertFalse(self.granted())
         self.assertFalse(self.store.installation_record("example")["enabled"])
         op = self.approved("update")
-        await self.e.execute(op)
+        await self.w.execute(op)
         self.assertEqual(self.store.get_operation(op["id"])["status"], "deferred")
         self.assertEqual(self.state()["committed_version"], old["id"])
         self.store.queue_lifecycle("start", "example")
-        await self.e.lifecycle.process_next()
+        await self.w.process_next_lifecycle()
         self.assertEqual(self.store.lifecycle_requests()[0]["status"], "succeeded")
         self.assertEqual(self.store.get_operation(op["id"])["status"], "succeeded")
         self.assertTrue(self.granted())
@@ -270,13 +272,13 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
     async def test_deferred_committed_but_gated_is_not_verified_activation(self):
         await self.initial()
         self.store.queue_lifecycle("stop", "example")
-        await self.e.lifecycle.process_next()
+        await self.w.process_next_lifecycle()
         op = self.approved("update")
-        await self.e.execute(op)
+        await self.w.execute(op)
         self.store.queue_lifecycle("start", "example")
         with patch.object(hd, "open_committed_gate", side_effect=RuntimeError("gate failure")), \
-                patch.object(self.e, "_restore_authoritative_version", side_effect=RuntimeError("unavailable")):
-            await self.e.lifecycle.process_next()
+                patch.object(self.e, "restore_authoritative_version", side_effect=RuntimeError("unavailable")):
+            await self.w.process_next_lifecycle()
         self.assertEqual("succeeded", self.store.get_operation(op["id"])["status"])
         self.assertEqual("failed", self.store.lifecycle_requests()[0]["status"])
         self.assertEqual("closed", self.management.operation(op["id"])["current_deployment_gate"])
@@ -284,7 +286,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
     async def test_unrendered_internal_request_never_executes(self):
         op = self.store.create_request("install", "example", "example")
         self.store.decide_request(op["id"], op["digest"], approve=True, actor="local-operator")
-        await self.e.execute(self.store.claim_approved_request())
+        await self.w.execute(self.store.claim_approved_request())
         self.assertEqual(self.store.get_operation(op["id"])["status"], "failed")
         self.assertFalse(any(path == "/prepare" for path, _ in self.backend.actions))
 
@@ -292,7 +294,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         old = await self.initial()
         self.backend.fail_prepare = True
         op = self.approved("update")
-        await self.e.execute(op)
+        await self.w.execute(op)
         self.assertEqual(self.store.get_operation(op["id"])["status"], "failed")
         self.assertEqual(self.state()["committed_version"], old["id"])
         self.assertTrue(self.granted())
@@ -308,7 +310,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("failure before COMMIT")
             return original(db, source_id, deployment)
         with patch.object(hd, "commit_candidate_marker", side_effect=fail):
-            await self.e.execute(op)
+            await self.w.execute(op)
         self.assertEqual(self.store.get_operation(op["id"])["status"], "failed")
         self.assertEqual(self.state()["committed_version"], old["id"])
         self.assertEqual(self.backend.rows["example"]["version"], old["id"])
@@ -327,8 +329,8 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         async def unavailable(*args, **kwargs):
             raise RuntimeError("Host unavailable after physical fence")
         with patch.object(hd, "open_committed_gate", side_effect=fence), \
-                patch.object(self.e, "_restore_authoritative_version", side_effect=unavailable):
-            await self.e.execute(op)
+                patch.object(self.e, "restore_authoritative_version", side_effect=unavailable):
+            await self.w.execute(op)
         self.assertEqual(op["id"], self.state()["committed_version"])
         self.assertTrue(self.state()["gate_closed"])
         self.assertFalse(self.granted())
@@ -344,13 +346,13 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.e.incompatible = op["id"]
         with patch.object(hd, "open_committed_gate", side_effect=Interrupted):
             with self.assertRaises(Interrupted):
-                await self.e.execute(op)
+                await self.w.execute(op)
         self.assertEqual(self.store.running_operation()["id"], op["id"])
         self.assertEqual(self.state()["committed_version"], op["id"])
         self.assertTrue(self.state()["gate_closed"])
         self.assertFalse(self.granted())
         count = len([x for x in self.backend.actions if x[0] == "/prepare"])
-        await self.e.recover_interrupted_operation()
+        await self.w.recover_interrupted_operation()
         self.assertEqual(self.store.get_operation(op["id"])["status"], "succeeded")
         self.assertFalse(self.state()["gate_closed"])
         self.assertEqual(self.backend.rows["example"]["version"], op["id"])
@@ -363,11 +365,11 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.e.incompatible = op["id"]
         with patch.object(hd, "commit_candidate_marker", side_effect=Interrupted):
             with self.assertRaises(Interrupted):
-                await self.e.execute(op)
+                await self.w.execute(op)
         self.assertEqual(self.store.running_operation()["id"], op["id"])
         self.assertTrue(self.state()["gate_closed"])
         self.assertEqual(self.state()["committed_version"], old["id"])
-        await self.e.recover_interrupted_operation()
+        await self.w.recover_interrupted_operation()
         self.assertEqual(self.store.get_operation(op["id"])["status"], "failed")
         self.assertEqual(self.backend.rows["example"]["version"], old["id"])
         self.assertTrue(self.granted())
@@ -377,12 +379,12 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.store.set_installation_enabled("example", False)
         await self.backend.request("/lifecycle", {"id": "example", "action": "stop"})
         op = self.approved("update")
-        await self.e.execute(op)
+        await self.w.execute(op)
         self.assertEqual(self.store.get_operation(op["id"])["status"], "deferred")
         self.assertEqual(self.backend.rows["example"]["version"], old["id"])
         self.assertIn(("example", old["id"]), self.backend.versions)
         resumed = self.store.claim_deferred_request("example")
-        await self.e.execute(resumed)
+        await self.w.execute(resumed)
         self.assertEqual(self.store.get_operation(op["id"])["status"], "succeeded")
         self.assertEqual(self.state()["committed_version"], op["id"])
         self.assertTrue(self.granted())
@@ -391,12 +393,12 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         await self.initial()
         self.r.set_source("example", enabled=False)
         remove = self.approved("uninstall")
-        await self.e.execute(remove)
+        await self.w.execute(remove)
         self.assertEqual(self.store.get_operation(remove["id"])["status"], "succeeded")
         self.assertIsNone(self.state()["committed_version"])
         self.assertTrue(self.state()["gate_closed"])
         reinstall = self.approved("install")
-        await self.e.execute(reinstall)
+        await self.w.execute(reinstall)
         self.assertEqual(self.store.get_operation(reinstall["id"])["status"], "succeeded")
         self.assertFalse(self.granted())
         self.r.set_source("example", enabled=True)

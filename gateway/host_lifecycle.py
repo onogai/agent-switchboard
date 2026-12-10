@@ -45,31 +45,11 @@ class HostLifecycle:
             raise HostError("Runtime stopped but calls did not drain: " + ", ".join(failures))
         return "Runtime passive; individual activation intent retained"
 
-    async def _activate(self, target, *, restart=False):
-        executor = self.executor
-        if await executor._runtime_activation_requested() and not restart:
-            deferred = await asyncio.to_thread(self.store.claim_deferred_request, target)
-            if deferred is not None:
-                await executor.execute(deferred)
-                result = await asyncio.to_thread(self.store.get_operation, deferred["id"])
-                if result["status"] != "succeeded":
-                    raise HostError("Deferred deployment did not commit: " + str(result["outcome"]))
-                state = await asyncio.to_thread(hd.get_deployment, executor.connect, target)
-                if state["committed_operation"] != deferred["id"] or state["gate_closed"]:
-                    raise HostError("Deferred deployment committed but remains gated: " + str(result["outcome"]))
-                return True
-        installation = await asyncio.to_thread(self.store.lifecycle_target, target)
-        if not installation["installed"] and installation["deferred_operation"]:
-            return False  # Intent retained until global activation.
-        state = await self.admission.close_gate(target)
-        await self.admission.drain_calls(target, timeout=executor.drain_timeout)
-        return await executor._restore_authoritative_version(target, state, restart=restart)
-
-    async def _enable(self):
+    async def enable(self, activate):
         executor = self.executor
         states = await self._deployments()
         status = await self.backend.status()
-        already_active = (await executor._runtime_activation_requested()
+        already_active = (await asyncio.to_thread(self.store.runtime_activation_requested)
                           and status["runtime"].get("phase") == "active")
         failures = []
         if not already_active:
@@ -86,14 +66,14 @@ class HostLifecycle:
                     continue
                 target = state["source_id"]
                 try:
-                    await executor._restore_authoritative_version(target, state)
+                    await executor.restore_authoritative_version(target, state)
                 except Exception:
                     # Isolate a failed selection (e.g. known migration) before
                     # global enable can launch any process.
-                    _, row = await executor._runtime_installation(target)
+                    _, row = await executor.runtime_installation(target)
                     if row is not None and row.get("installed") and row.get("enabled"):
                         await self.backend.request("/lifecycle", {"id": target, "action": "stop"})
-                        _, row = await executor._runtime_installation(target)
+                        _, row = await executor.runtime_installation(target)
                         if row is None or row.get("enabled") is not False:
                             raise HostError("Cannot safely isolate " + target)
                     failures.append(target)
@@ -116,7 +96,7 @@ class HostLifecycle:
             if already_active and not state["gate_closed"]:
                 continue
             try:
-                if not await self._activate(target):
+                if not await activate(target):
                     failures.append(target)
             except Exception:
                 failures.append(target)
@@ -135,7 +115,7 @@ class HostLifecycle:
         await self.backend.request("/lifecycle", {"id": target, "action": "stop"})
         async with asyncio.timeout(self.executor.readiness):
             while True:
-                _, row = await self.executor._runtime_installation(target)
+                _, row = await self.executor.runtime_installation(target)
                 if (row is not None and row.get("enabled") is False
                         and row.get("process", {}).get("status") in ("stopped", "exited", "failed")):
                     break
@@ -144,60 +124,37 @@ class HostLifecycle:
             raise HostError("Installation stopped but calls did not drain")
         return "Installation stopped; data and contracts retained"
 
-    async def apply(self, request, *, interrupted=False):
+    async def apply(self, request, activate, *, interrupted=False):
         action, target = request["action"], request["target"]
-        try:
-            if action == "disable":
-                outcome = await self._disable()
-            elif action == "enable":
-                outcome = await self._enable()
-            elif action == "stop":
-                outcome = await self._stop(target)
-            else:
-                installation = await asyncio.to_thread(self.store.lifecycle_target, target)
-                if not (installation["installed"] or (action == "start" and installation["deferred_operation"])):
-                    raise HostError("Installation was removed before lifecycle execution")
-                if action == "restart" and (not installation["enabled"]
-                                             or not await self.executor._runtime_activation_requested()):
-                    raise HostError("Restart requires active installation intent")
-                if action == "start":
-                    await asyncio.to_thread(self.store.set_installation_enabled, target, True)
-                verified = await self._activate(target, restart=action == "restart" and not interrupted)
-                if interrupted and action == "restart":
-                    raise HostError("Restart interrupted; authoritative version reconciled without repeating restart")
-                outcome = "Installation verified" if verified else "Activation intent saved; verification awaits runtime activation"
-            await asyncio.to_thread(self.store.finish_lifecycle, request["id"], succeeded=True, outcome=outcome)
-            return True
-        except Exception as exc:
-            await asyncio.to_thread(self.store.finish_lifecycle, request["id"], succeeded=False,
-                                    outcome=f"{type(exc).__name__}: {str(exc)[:300]}")
-            return False
+        if action == "disable":
+            return await self._disable()
+        if action == "enable":
+            return await self.enable(activate)
+        if action == "stop":
+            return await self._stop(target)
+        installation = await asyncio.to_thread(self.store.lifecycle_target, target)
+        if not (installation["installed"] or (action == "start" and installation["deferred_operation"])):
+            raise HostError("Installation was removed before lifecycle execution")
+        if action == "restart" and (not installation["enabled"]
+                                    or not await asyncio.to_thread(self.store.runtime_activation_requested)):
+            raise HostError("Restart requires active installation intent")
+        if action == "start":
+            await asyncio.to_thread(self.store.set_installation_enabled, target, True)
+        verified = await activate(target, restart=action == "restart" and not interrupted)
+        if interrupted and action == "restart":
+            raise HostError("Restart interrupted; authoritative version reconciled without repeating restart")
+        return "Installation verified" if verified else "Activation intent saved; verification awaits runtime activation"
 
-    async def process_offline(self):
+    async def apply_offline(self, request):
         """Persist logical intent while a trusted local stop is confirmed."""
-        request = await asyncio.to_thread(self.store.interrupted_lifecycle)
-        if request is None:
-            request = await asyncio.to_thread(self.store.claim_lifecycle)
-        if request is None:
-            return False
         action, target = request["action"], request["target"]
-        try:
-            if action in ("enable", "disable"):
-                await asyncio.to_thread(self.store.set_runtime_intent, action == "enable")
-            elif action in ("start", "stop"):
-                await asyncio.to_thread(self.store.set_installation_enabled, target, action == "start")
-            else:
-                raise HostError("Cannot restart a physically stopped installation")
-            await asyncio.to_thread(self.store.finish_lifecycle, request["id"], succeeded=True,
-                                    outcome="Activation intent saved; container remains stopped")
-        except Exception as exc:
-            await asyncio.to_thread(self.store.finish_lifecycle, request["id"], succeeded=False,
-                                    outcome=str(exc)[:300])
-        return True
-
-    async def process_next(self, actions=None):
-        request = await asyncio.to_thread(self.store.claim_lifecycle, actions)
-        if request is None:
-            return False
-        await self.apply(request)
-        return True
+        if action in ("enable", "disable"):
+            await asyncio.to_thread(self.store.set_runtime_intent, action == "enable")
+        elif action in ("start", "stop"):
+            installation = await asyncio.to_thread(self.store.lifecycle_target, target)
+            if not (installation["installed"] or installation["deferred_operation"]):
+                raise HostError("No committed installation or eligible deferred candidate")
+            await asyncio.to_thread(self.store.set_installation_enabled, target, action == "start")
+        else:
+            raise HostError("Cannot restart a physically stopped installation")
+        return "Activation intent saved; container remains stopped"
