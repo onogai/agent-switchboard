@@ -90,6 +90,29 @@ class HostDeploymentTests(unittest.TestCase):
         self.assertIsNone(self.r.public_tool("example_status", "interactive"))
         self.assertFalse(self.r._store_discovery(stale, [descriptor()]))
 
+    def test_physical_fence_invalidates_pending_and_committed_publication(self):
+        old = self.initial()
+        candidate = self.begin("b")
+        hd.fence_physical_transition(self.r._connect)
+        self.assertFalse(self.commit(candidate))
+        state = hd.get_deployment(self.r._connect, "example")
+        self.assertEqual(old["version"], state["committed_version"])
+        self.assertTrue(state["gate_closed"])
+        restore = {"operation_id": state["operation_id"], "generation": state["generation"],
+                   "version": old["version"]}
+        self.assertTrue(self.r._store_discovery(self.source(), [descriptor()], restore=restore))
+        candidate = self.begin("c")
+        self.assertTrue(self.commit(candidate))
+        hd.fence_physical_transition(self.r._connect)
+        with self.assertRaises(RegistryError):
+            hd.open_committed_gate(self.r._connect, "example", candidate)
+        state = hd.get_deployment(self.r._connect, "example")
+        self.assertEqual(candidate["version"], state["committed_version"])
+        self.assertTrue(state["gate_closed"])
+        self.assertIsNone(self.r.public_tool("example_status", "interactive"))
+        self.assertFalse(self.r._store_discovery(self.source(), [descriptor()],
+                                                restore={**candidate, "version": candidate["version"]}))
+
     def test_verified_restore_keeps_previous_commit_and_grants(self):
         previous = self.initial()
         candidate = self.begin("b")

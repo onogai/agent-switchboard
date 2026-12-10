@@ -188,3 +188,18 @@ def close_gate(connect, source_id):
             db.execute("UPDATE host_deployments SET gate_closed=1 WHERE source_id=?", (source_id,))
             db.execute("UPDATE sources SET revision=revision+1,refresh_requested=0 WHERE id=?", (source_id,))
         return dict(find_owned_source(db, source_id))
+
+
+def fence_physical_transition(connect):
+    """Invalidate every in-flight publication, including already closed gates.
+
+    Installer cannot take Gateway's process-local admission locks. The same
+    SQLite writer boundary as catalog/marker publication gives it a durable
+    ordering: either publication precedes this fence, or its generation is
+    stale. Committed marker and operator policy are never rewritten.
+    """
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("UPDATE host_deployments SET gate_closed=1,generation=generation+1")
+        db.execute("UPDATE sources SET revision=revision+1,refresh_requested=0 "
+                   "WHERE id IN (SELECT source_id FROM host_deployments)")

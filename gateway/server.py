@@ -11,7 +11,8 @@ from starlette.routing import Mount, Route
 
 from gateway.discovery_loop import refresh_loop
 from gateway.host_executor import HostExecutor
-from gateway.host_deployments import list_deployments
+from gateway.host_deployments import list_deployments, fence_physical_transition
+from gateway.host_physical import read_physical_state
 from gateway.host_operations import OperationStore
 from gateway.profile_dispatch import ProfileDispatcher
 from gateway.ingress import IngressMiddleware
@@ -36,6 +37,10 @@ profile_dispatch = ProfileDispatcher()
 async def lifespan(_app):
     # Existing remote catalogs are persisted. Never probe all upstreams just
     # because Core restarted; only new/changed sources need initial discovery.
+    # A managed Host may have stopped on daemon reboot while its last
+    # observation and catalog were retained. Fence before serving/discovery.
+    if await asyncio.to_thread(read_physical_state, registry) is not None:
+        await asyncio.to_thread(fence_physical_transition, registry._connect)
     await registry.refresh_on_startup()
     refresh_task = asyncio.create_task(refresh_loop(registry))
     host_store = OperationStore.for_registry(registry)

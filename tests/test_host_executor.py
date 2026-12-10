@@ -301,6 +301,26 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.granted())
         self.assertFalse(self.state()["gate_closed"])
 
+    async def test_physical_fence_before_publication_preserves_authoritative_marker(self):
+        old = await self.initial()
+        op = self.approved("update")
+        original = hd.open_committed_gate
+        def fence(connect, target, deployment):
+            hd.fence_physical_transition(connect)
+            return original(connect, target, deployment)
+        # Interruption after the physical fence models Installer stopping
+        # the container before recovery can verify the retained version.
+        async def unavailable(*args, **kwargs):
+            raise RuntimeError("Host unavailable after physical fence")
+        with patch.object(hd, "open_committed_gate", side_effect=fence), \
+                patch.object(self.e, "_restore_authoritative_version", side_effect=unavailable):
+            await self.e.execute(op)
+        self.assertEqual(op["id"], self.state()["committed_version"])
+        self.assertTrue(self.state()["gate_closed"])
+        self.assertFalse(self.granted())
+        self.assertTrue(await self.e.verify_authoritative_version("example"))
+        self.assertTrue(self.granted())
+
     async def test_crash_after_commit_recovers_candidate(self):
         await self.initial()
         op = self.approved("update")

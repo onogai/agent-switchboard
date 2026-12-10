@@ -339,4 +339,9 @@ def status(root):
         return {"desired_running": desired_running(root), "observed": "running",
                 "container_id": row["Id"], "firewall": "verified"}
     value = observe(root, "unavailable" if desired_running(root) else "stopped")
+    # Fence a retained catalog even if the physical container already crashed.
+    try:
+        fence(root, containers)
+    except InstallError:
+        pass  # Worker observes unavailable and fences on its own.
     return {**value, "container_id": row["Id"] if row else None}

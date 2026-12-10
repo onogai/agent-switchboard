@@ -62,8 +62,7 @@ def main(argv=None):
             result = service.decide_human(args.operation_id, args.digest,
                                           approve=args.action == "approve", actor="local-operator")
         elif args.action == "physical-fence":
-            for row in hd.list_deployments(service.registry._connect):
-                hd.close_gate(service.registry._connect, row["source_id"])
+            hd.fence_physical_transition(service.registry._connect)
             result = {"gated": True}
         elif args.action == "physical-ready":
             value = asyncio.run(HostBackend().status())

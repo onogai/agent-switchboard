@@ -89,6 +89,7 @@ class HostExecutor:
     async def _verify_process_identity(self, target, state, version, process):
         await self._require_activation_requested(target)
         status, row = await self._runtime_installation(target)
+        await self._require_activation_requested(target)
         if (not self._is_expected_process_running(status, row, state, version)
                 or (row["generation"], row["process"].get("pid")) != process):
             raise HostError("Host process changed during verification")
@@ -187,6 +188,7 @@ class HostExecutor:
             raise HostError("Only a claimed operation can execute")
         target, version = op["target"], op["id"]
         try:
+            physical_start = await asyncio.to_thread(read_physical_state, self.registry)
             if not await asyncio.to_thread(available, self.registry):
                 raise HostError("Physical Host unavailable")
             if op["action"] != "uninstall":
@@ -219,11 +221,19 @@ class HostExecutor:
                         render_uninstall_plan, self.registry, self.store, target):
                     raise HostError("Approved uninstall plan no longer matches committed installation")
             previous = reserved["committed_version"]
+            # A request prepared on an old physical boot must not cut over on
+            # a different boot. A fence after this check invalidates publication.
+            if (await asyncio.to_thread(read_physical_state, self.registry)) != physical_start or not await asyncio.to_thread(available, self.registry):
+                raise HostError("Physical Host observation changed during operation")
             # Persist the Registry intent before the process can be changed.
             state = await self.admission.begin_cutover(target, op["id"], version)
+            if (await asyncio.to_thread(read_physical_state, self.registry)) != physical_start:
+                raise HostError("Physical Host observation changed before cutover")
             await self._set_phase(op, "draining")
             await self.admission.drain_calls(target, timeout=self.drain_timeout)
             if op["action"] == "uninstall":
+                if not await asyncio.to_thread(available, self.registry):
+                    raise HostError("Physical Host transition before retirement")
                 await self._set_phase(op, "retiring")
                 await self._retire_installation(target)
                 await asyncio.to_thread(hd.commit_uninstall, self.connect, target, self._deployment_identity(state))
@@ -373,6 +383,8 @@ class HostExecutor:
             while True:
                 physical = await asyncio.to_thread(read_physical_state, self.registry)
                 if physical is not None and physical["observed"] != "running":
+                    if initialized:
+                        await asyncio.to_thread(hd.fence_physical_transition, self.connect)
                     # No requests can implicitly start a physical container.
                     # Only known local stops permit offline intent changes.
                     if physical["observed"] == "stopped" and physical["desired_running"] is False:
