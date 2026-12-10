@@ -141,6 +141,15 @@ on the home runner from public PR code. Run from the trusted branch checkout
 with the documented explicit opt-in. The reboot acceptance still requires
 external VM stop/start and independent verification of the retained state.
 
+For the private development repository, the MCP Host deployment integration
+workflow can run on the trusted dedicated self-hosted runner. Configure the
+runner user's GitHub App read-only credential helper once (see
+[shared helper setup](https://github.com/onogai/agent-switchboard-shared/blob/main/tools/github-credential.md)).
+The workflow fetches only the pinned Host revision into a temporary checkout,
+verifies the commit and planner, and removes that checkout afterward. No
+per-repository Actions token or App key in the build/runtime is needed.
+Do not expose a runner holding this key to public or untrusted workflows.
+
 Local run (in a dedicated disposable Linux VM, from the trusted Core branch):
 
 ```sh
