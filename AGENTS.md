@@ -5,6 +5,6 @@
 - Use the agreed brief as the implementation authority; do not reopen approved architecture without evidence.
 - Unit tests: `python -m unittest discover -s tests -p 'test_*.py' -v`.
 - Manager: `cd admin_ui && npm ci && npm run test:matrix && npm run build`.
-- During MCP Host development use Host CI, Host firewall integration and MCP Host deployment integration; run full Disposable deployment integration before acceptance.
+- During MCP Host development use Host CI, Host firewall integration and MCP Host deployment integration; explicitly dispatch full Disposable deployment integration before final review and merge.
 - Use the dedicated disposable Lima runner for destructive integration tests; see [test environment](docs/host-deployment.md#disposable-lima-runner-contract).
 - Keep public and untrusted workflows off the private runner.

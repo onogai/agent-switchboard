@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, call
+from subprocess import CompletedProcess
 
 from installer import host_deployment as host, host_container as container
 from installer.host_contract import HOST_SERVICE, HOST_IP, NETWORK, PEERS
@@ -15,6 +16,25 @@ class PhysicalDeploymentTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         (self.root/"core").mkdir(mode=0o700)
+
+    def test_inspect_distinguishes_absence_from_daemon_error(self):
+        for kind, name, message in (
+            ("network", NETWORK, f"Error response from daemon: network {NETWORK} not found"),
+            ("network", NETWORK, f"Error response from daemon: No such network: {NETWORK}"),
+            ("image", "fixture:pin", "Error response from daemon: No such image: fixture:pin"),
+        ):
+            with self.subTest(message=message), patch.object(
+                    container, "docker", return_value=CompletedProcess([], 1, "[]", message)):
+                self.assertIsNone(container.inspect(kind, name, missing=True))
+                with self.assertRaises(host.InstallError):
+                    container.inspect(kind, name)
+        for message in ("Cannot connect to the Docker daemon",
+                        "Error response from daemon: network other not found",
+                        "permission denied"):
+            with self.subTest(message=message), patch.object(
+                    container, "docker", return_value=CompletedProcess([], 1, "", message)):
+                with self.assertRaises(host.InstallError):
+                    container.inspect("network", NETWORK, missing=True)
 
     def test_persistent_stop_intent_and_separate_state(self):
         self.assertTrue(host.desired_running(self.root))

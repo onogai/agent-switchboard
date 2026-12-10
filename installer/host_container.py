@@ -27,8 +27,15 @@ def inspect(kind, name, *, missing=False):
     result = docker(kind, "inspect", name, check=False)
     if result.returncode:
         # Docker daemon errors are not evidence of absence.
-        if missing and ("No such" in result.stderr or "no such" in result.stderr):
-            return None
+        if missing:
+            error = result.stderr.strip().lower()
+            # Newer Docker reports "network NAME not found" rather than
+            # "No such network: NAME". Match only this resource's absence.
+            absent = (f"no such {kind}: {name}".lower(),
+                      f"{kind} {name} not found".lower())
+            if any(error == message or error == "error response from daemon: " + message
+                   or error == "error: " + message for message in absent):
+                return None
         raise InstallError("Cannot inspect Docker " + kind + ": " + name)
     try:
         values = json.loads(result.stdout)

@@ -1,37 +1,6 @@
 name: Disposable deployment integration
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/public-release]
-    paths:
-      - 'installer/**'
-      - 'gateway/**'
-      - 'infrastructure_admin/**'
-      - 'admin_ui/**'
-      - 'deploy/**'
-      - 'tests/integration/**'
-      - 'tests/fixtures/**'
-      - '.gitmodules'
-      - 'switchboard_shared'
-      - 'compose.yaml'
-      - 'requirements.txt'
-      - 'switchboard'
-      - '.github/workflows/native-integration.yml'
-  pull_request:
-    paths:
-      - 'installer/**'
-      - 'gateway/**'
-      - 'infrastructure_admin/**'
-      - 'admin_ui/**'
-      - 'deploy/**'
-      - 'tests/integration/**'
-      - 'tests/fixtures/**'
-      - '.gitmodules'
-      - 'switchboard_shared'
-      - 'compose.yaml'
-      - 'requirements.txt'
-      - 'switchboard'
-      - '.github/workflows/native-integration.yml'
 permissions:
   contents: read
 concurrency:
@@ -39,16 +8,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deployment:
-    # Private branch PRs test on the dedicated disposable Lima daemon.
-    # Public integration is opt-in via workflow_dispatch on GitHub-hosted runners.
-    # Private release iteration uses the push delta; PR filters are cumulative.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.repository.private &&
-       (github.event_name == 'push' ||
-        (github.event_name == 'pull_request' &&
-         github.event.pull_request.head.repo.full_name == github.repository &&
-         github.head_ref != 'feat/public-release')))
+    # Full acceptance is explicitly dispatched after feature integration.
+    # Public runs use GitHub-hosted CI; never expose the home runner to PRs.
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","switchboard-postgres-isolated"]') || fromJSON('["ubuntu-latest"]') }}
     timeout-minutes: 120
     env:
