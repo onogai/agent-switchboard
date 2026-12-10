@@ -500,5 +500,6 @@
   "Inspect": "Inspeccionar",
   "Logs": "Registros",
   "Confirm lifecycle request": "Confirmar solicitud de ciclo de vida",
-  "The Gateway worker executes this request. It does not change the Docker container lifecycle.": "El worker de Gateway ejecuta esta solicitud. No cambia el ciclo de vida del contenedor Docker."
+  "The Gateway worker executes this request. It does not change the Docker container lifecycle.": "El worker de Gateway ejecuta esta solicitud. No cambia el ciclo de vida del contenedor Docker.",
+  "Container last confirmed stopped by local operator. Use ./switchboard host start.": "El operador local confirmó la parada del contenedor. Use ./switchboard host start."
 }

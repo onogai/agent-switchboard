@@ -26,7 +26,10 @@ def read_physical_state(registry):
     except FileNotFoundError:
         # Standalone tests/development may wire the backend without Installer.
         # A standard installed Core always has an Installer observation.
-        return None
+        if os.environ.get("MCP_HOST_MANAGED") != "1":
+            return None
+        return {"desired_running": None, "observed": "unavailable", "boot_id": None,
+                "observed_at": None}
     except (OSError, ValueError, TypeError):
         return {"desired_running": None, "observed": "unavailable", "boot_id": None,
                 "observed_at": None}

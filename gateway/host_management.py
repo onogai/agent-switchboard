@@ -76,6 +76,8 @@ class HostManagement:
         return render_reserved_plan(recipe, target, operation_id, state["port"])
 
     def decide_human(self, operation_id, digest, *, approve, actor):
+        if approve is True and not available(self.registry):
+            raise OperationError("Physical Host unavailable; use local host start")
         return self.store.decide_request(operation_id, digest, approve=approve, actor=actor,
                                          require_plan=True)
 

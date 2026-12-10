@@ -1,0 +1,73 @@
+"""Physical deployment contract: no Docker daemon or application secrets."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch, call
+
+from installer import host_deployment as host
+from installer.host_contract import HOST_SERVICE, HOST_IP, NETWORK, PEERS
+
+
+class PhysicalDeploymentTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root/"core").mkdir(mode=0o700)
+
+    def test_persistent_stop_intent_and_separate_state(self):
+        self.assertTrue(host.desired_running(self.root))
+        host.set_desired(self.root, False)
+        self.assertFalse(host.desired_running(self.root))
+        self.assertEqual(host.host_directory(self.root), self.root/"mcp-host")
+        self.assertEqual((self.root/"host-container.json").stat().st_mode & 0o777, 0o600)
+        observed = host.observe(self.root, "stopped")
+        self.assertEqual(json.loads((self.root/"core"/"host-physical.json").read_text()), observed)
+        self.assertFalse(observed["desired_running"])
+        self.assertFalse((self.root/"mcp-host"/"host-container.json").exists())
+        with patch.object(host, "stop_for_reconcile"), patch.object(host, "image") as image, \
+                patch.object(host, "docker") as docker:
+            self.assertEqual(host.reconcile(self.root, None)["observed"], "stopped")
+            image.assert_not_called()
+            docker.assert_not_called()
+
+    def test_no_start_without_firewall(self):
+        peers = {service: {"Id": service, "State": {"Running": True}}
+                 for service in PEERS}
+        with patch.object(host, "owned", return_value=peers), patch.object(host, "image"), \
+                patch.object(host, "verify_local_daemon"), patch.object(host, "ensure_network"), \
+                patch.object(host.firewall, "apply", side_effect=host.InstallError("no firewall privilege")), \
+                patch.object(host, "attach_peers") as attach, patch.object(host, "docker") as docker:
+            with self.assertRaises(host.InstallError):
+                host.reconcile(self.root, None)
+            attach.assert_not_called()
+            docker.assert_not_called()
+        self.assertEqual(json.loads((self.root/"core"/"host-physical.json").read_text())["observed"],
+                         "unavailable")
+
+    def test_start_requires_final_verification(self):
+        peers = {service: {"Id": service, "State": {"Running": True}}
+                 for service in PEERS}
+        stopped = {**peers, HOST_SERVICE: {"Id": "host", "State": {"Running": False}}}
+        with patch.object(host, "owned", side_effect=[peers, stopped]), patch.object(host, "image"), \
+                patch.object(host, "verify_local_daemon"), patch.object(host, "ensure_network"), \
+                patch.object(host.firewall, "apply"), patch.object(host, "attach_peers"), \
+                patch.object(host, "verify_container"), patch.object(host, "verify_network"), \
+                patch.object(host, "inspect"), patch.object(host, "verify_peer_addresses"), \
+                patch.object(host, "fence"), patch.object(host.firewall, "verify", side_effect=host.InstallError("missing rule")), \
+                patch.object(host, "docker") as docker:
+            with self.assertRaises(host.InstallError):
+                host.reconcile(self.root, lambda *args: None)
+            docker.assert_not_called()
+
+    def test_network_must_not_include_untrusted_peer(self):
+        from installer.host_contract import SUBNET, GATEWAY, BRIDGE, OWNER_LABEL
+        value = {"Driver": "bridge", "Scope": "local", "EnableIPv6": False, "Internal": False,
+                 "IPAM": {"Config": [{"Subnet": SUBNET, "Gateway": GATEWAY}]},
+                 "Options": {"com.docker.network.bridge.name": BRIDGE},
+                 "Labels": {OWNER_LABEL: str(self.root)}, "Containers": {"trusted": {}}}
+        host.verify_network(self.root, value, {"trusted"})
+        value["Containers"]["intruder"] = {}
+        with self.assertRaises(host.InstallError):
+            host.verify_network(self.root, value, {"trusted"})

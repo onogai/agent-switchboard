@@ -25,6 +25,7 @@ services:
       HOME: /data
       XDG_DATA_HOME: /data
       GATEWAY_DB_PATH: /data/gateway.sqlite3
+      MCP_HOST_MANAGED: "1"
       GATEWAY_MASTER_KEY_FILE: /data/gateway-master.key
       FASTMCP_HOME: /data/provider
     volumes:
@@ -51,6 +52,7 @@ services:
       XDG_DATA_HOME: /data
       ADMIN_DB_PATH: /data/admin.sqlite3
       GATEWAY_DB_PATH: /data/gateway.sqlite3
+      MCP_HOST_MANAGED: "1"
       GATEWAY_MASTER_KEY_FILE: /data/gateway-master.key
       ADMIN_SECURE_COOKIE: "${ADMIN_SECURE_COOKIE:?Use ./switchboard}"
     volumes:

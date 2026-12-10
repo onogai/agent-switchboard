@@ -514,5 +514,6 @@
   "Inspect": "Переглянути",
   "Logs": "Логи",
   "Confirm lifecycle request": "Підтвердити lifecycle request",
-  "The Gateway worker executes this request. It does not change the Docker container lifecycle.": "Запит виконує Gateway worker. Він не змінює lifecycle Docker-контейнера."
+  "The Gateway worker executes this request. It does not change the Docker container lifecycle.": "Запит виконує Gateway worker. Він не змінює lifecycle Docker-контейнера.",
+  "Container last confirmed stopped by local operator. Use ./switchboard host start.": "Оператор підтвердив зупинку контейнера. Для запуску виконайте ./switchboard host start."
 }

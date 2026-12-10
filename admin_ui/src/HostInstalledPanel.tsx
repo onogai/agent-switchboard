@@ -28,6 +28,7 @@ export function HostInstalledPanel({ rows, onOperation }: {
   const pending = (target: string | null) => status?.requests.some(r => r.target === target && (r.status === 'queued' || r.status === 'running'))
   const disablePending = status?.requests.some(r => r.action === 'disable' && (r.status === 'queued' || r.status === 'running'))
   const unavailable = !status || status.observed.phase === 'unavailable'
+  const confirmedStopped = status?.physical?.observed === 'stopped' && status.physical.desired_running === false
   const busy = !!status?.observed.busy
   const request = (action: HostLifecycleAction, target?: string) => {
     mutate.reset()
@@ -39,10 +40,10 @@ export function HostInstalledPanel({ rows, onOperation }: {
         <Typography variant="h6" sx={{ flex: 1 }}>Runtime</Typography>
         <Chip label={status?.observed.phase || 'unavailable'} color={unavailable ? 'default' : status?.observed.phase === 'active' ? 'success' : 'default'} />
         {status && <Chip variant="outlined" label={status.activation_requested ? 'Activation requested' : 'Deactivation requested'} />}
-        <Button onClick={() => request('enable')} disabled={unavailable || pending(null) || mutate.isPending}>Enable runtime</Button>
+        <Button onClick={() => request('enable')} disabled={(unavailable && !confirmedStopped) || pending(null) || mutate.isPending}>Enable runtime</Button>
         <Button color="error" onClick={() => request('disable')} disabled={!status || disablePending || mutate.isPending}>Disable runtime</Button>
       </Stack>
-      {status?.physical?.observed === 'stopped' && status.physical.desired_running === false
+      {confirmedStopped
         ? <Alert severity="info" sx={{ mt: 1 }}>Container last confirmed stopped by local operator. Use ./switchboard host start.</Alert>
         : unavailable && <Alert severity="warning" sx={{ mt: 1 }}>Host unavailable. Check container status with the local host CLI. Unreachable does not mean stopped.</Alert>}
       {busy && <Typography color="text.secondary">Backend work in progress.</Typography>}
@@ -66,7 +67,7 @@ export function HostInstalledPanel({ rows, onOperation }: {
           <Typography variant="body2" sx={{ mt: .5, overflowWrap: 'anywhere' }}>{row.commit || ''} · {row.endpoint || ''}</Typography>
           <Typography variant="caption" color="text.secondary">Registry: {row.source_status || 'unknown'} · Last discovery: {row.last_discovery || '—'}</Typography>
           <Stack direction="row" spacing={.5} useFlexGap flexWrap="wrap">
-            <Button size="small" onClick={() => request('start', installation.id)} disabled={unavailable || pending(installation.id) || pending(null)}>Start</Button>
+            <Button size="small" onClick={() => request('start', installation.id)} disabled={(unavailable && !confirmedStopped) || pending(installation.id) || pending(null)}>Start</Button>
             <Button size="small" onClick={() => request('stop', installation.id)} disabled={pending(installation.id) || pending(null)}>Stop</Button>
             <Button size="small" onClick={() => request('restart', installation.id)} disabled={unavailable || !installation.enabled || !status?.activation_requested || pending(installation.id) || pending(null)}>Restart</Button>
             <Button size="small" onClick={() => setDetail({ target: installation.id, view: 'inspect' })}>Inspect</Button>
