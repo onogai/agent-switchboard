@@ -21,7 +21,7 @@ def _string_list(value, name):
 
 def validate_recipe(data):
     required = {"id", "repository", "commit", "recipe", "transport", "command"}
-    if not isinstance(data, dict) or not required <= data.keys() or data.keys() - required - {"env", "extras", "python_packages", "http_path", "migration_warning"}:
+    if not isinstance(data, dict) or not required <= data.keys() or data.keys() - required - {"env", "extras", "python_packages", "python_dependencies", "http_path", "migration_warning"}:
         raise ValueError("Invalid recipe fields")
     validate_installation_id(data["id"])
     if "migration_warning" in data and (not isinstance(data["migration_warning"], str)
@@ -35,13 +35,16 @@ def validate_recipe(data):
         raise ValueError("Unsupported recipe or transport")
     if not _string_list(data["command"], "command"):
         raise ValueError("Empty command")
-    for field in ("extras", "python_packages"):
+    for field in ("extras", "python_packages", "python_dependencies"):
         _string_list(data.get(field, []), field)
     if any(not re.fullmatch(r"[A-Za-z0-9_-]+", x) for x in data.get("extras", [])):
         raise ValueError("Invalid extra")
     if data.get("extras") and data["recipe"] != "python-uv":
         raise ValueError("Extras require python-uv")
-    if any(not re.fullmatch(r"[A-Za-z0-9_.-]+(?:\[[A-Za-z0-9_,.-]+\])?==[A-Za-z0-9_.+-]+", x) for x in data.get("python_packages", [])):
+    if data.get("python_dependencies") and data["recipe"] not in ("python-project", "python-requirements"):
+        raise ValueError("Application Python dependency pins require a pip-based recipe")
+    if any(not re.fullmatch(r"[A-Za-z0-9_.-]+(?:\[[A-Za-z0-9_,.-]+\])?==[A-Za-z0-9_.+-]+", x)
+           for field in ("python_packages", "python_dependencies") for x in data.get(field, [])):
         raise ValueError("Additional Python packages require exact versions")
     env = data.get("env", {})
     if not isinstance(env, dict) or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) or not isinstance(v, str) or "\0" in v for k,v in env.items()):
@@ -59,9 +62,12 @@ def build_environment(rec, app, state):
     env = {"PATH": "/opt/host-venv/bin:/usr/local/bin:/usr/bin:/bin",
            "HOME": str(state), "LANG": "C.UTF-8", "PYTHONUNBUFFERED": "1",
            "UV_PYTHON_INSTALL_DIR": "/opt/python", "UV_PYTHON_DOWNLOADS": "never",
-           "UV_CACHE_DIR": "/tmp/uv-cache", "npm_config_cache": "/tmp/npm-cache",
+           "UV_CACHE_DIR": str(state / "uv-cache") if state == app / ".build-state" else "/tmp/uv-cache",
+           "npm_config_cache": str(state / "npm-cache") if state == app / ".build-state" else "/tmp/npm-cache",
            "GIT_TERMINAL_PROMPT": "0", **values}
     env["PATH"] = ":".join([str(app / ".venv/bin"), str(app / ".tools/bin"), str(app / "node_modules/.bin"), env["PATH"]])
+    if state == app / ".build-state":
+        env["TMPDIR"] = str(state)
     env.update({k: expand_variables(v, values) for k,v in rec.get("env", {}).items()})
     return env
 
@@ -106,7 +112,7 @@ def dependency_argv(recipe, app_dir):
         args = ["."] if kind == "python-project" else ["-r", "requirements.txt"]
         commands = [
             ["uv", "venv", "--python", "3.12", ".venv"],
-            ["uv", "pip", "install", "--python", str(app_dir / ".venv/bin/python"), *args],
+            ["uv", "pip", "install", "--python", str(app_dir / ".venv/bin/python"), *args, *recipe.get("python_dependencies", [])],
         ]
     else:
         commands = [
@@ -136,7 +142,7 @@ def render_installation_plan(recipe, *, app_dir, state_dir, port, host_name=DEFA
     warnings = []
     if recipe["recipe"] in ("python-project", "python-requirements", "node-npm-unlocked"):
         warnings.append("This recipe does not enforce a complete dependency lockfile.")
-    if recipe.get("python_packages"):
+    if recipe.get("python_packages") or recipe.get("python_dependencies"):
         warnings.append("Additional Python packages pin direct versions, not necessarily transitive dependencies.")
     if recipe.get("migration_warning"):
         warnings.append(recipe["migration_warning"])

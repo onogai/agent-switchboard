@@ -79,8 +79,13 @@ Registry().set_tool(sys.argv[1]+"/increment", {"review":True,"grants":["unattend
 
 
 def command(*args, input_text=None, check=True):
-    return subprocess.run([str(x) for x in args], text=True, input=input_text,
-                          capture_output=True, check=check, timeout=180)
+    result = subprocess.run([str(x) for x in args], text=True, input=input_text,
+                            capture_output=True, check=False, timeout=180)
+    if check and result.returncode:
+        # All fixture commands use disposable test data. Report the actual
+        # child error instead of hiding it in CalledProcessError.
+        raise RuntimeError(f"{args[0]} exited {result.returncode}: {result.stderr[-2000:]}")
+    return result
 
 
 def container(service):
@@ -382,7 +387,13 @@ def crash_recovery():
                            "from gateway.registry import Registry; "
                            "assert Registry().public_tool('githttp_increment','unattended') is None")
             unavailable_tool(target, {"amount": 1})
-            grant(target)  # ordinary new contract review; not a deployment approval
+            # Explicitly adopt the observed schema using the normal review API.
+            command("docker", "exec", container("mcp"), "python", "-c",
+                    "from gateway.registry import Registry; r=Registry(); "
+                    "args=(['githttp/increment'],'approve_assign',['unattended']); "
+                    "p=r.bulk_tools(*args,adopt_observed=True); "
+                    "assert not p['blocked'], p['blocked']; "
+                    "r.bulk_tools(*args,adopt_observed=True,confirm=True,expected_snapshot=p['snapshot'])")
             call_tool(target, result, {"amount": 1})
             print("PASS: incompatible contract requires normal review after commit", flush=True)
         else:
@@ -420,8 +431,8 @@ def manager_acceptance():
         script = Path(__file__).with_name("host_browser.py").resolve()
         subprocess.run(["docker", "run", "--rm", "--network", "host", "--shm-size=256m",
                         "--mount", f"type=bind,src={script},dst=/fixture.py,readonly",
-                        "mcr.microsoft.com/playwright/python:v1.56.1-noble",
-                        "sh", "-ec", "pip install --disable-pip-version-check --quiet playwright==1.56.1; "
+                        "mcr.microsoft.com/playwright/python:v1.56.0-noble",
+                        "sh", "-ec", "pip install --disable-pip-version-check --quiet playwright==1.56.0; "
                         "python /fixture.py \"$@\"", "browser", PIN1, op["id"], op["digest"], GIT_FIXTURE_V1],
                        check=True, timeout=360)
     else:
@@ -571,6 +582,7 @@ def third_party_recipes(checkout):
         ("finance", "portfolio_watchlist_list", {}),
     ):
         installed = False
+        target = name
         stage = "install/discovery"
         try:
             recipe = json.loads((checkout / "recipes" / (name + ".json")).read_text())
@@ -590,6 +602,13 @@ def third_party_recipes(checkout):
         except Exception as exc:
             failures.append(name + " " + stage + ": " + str(exc)[:900])
             print("FAIL: " + failures[-1], flush=True)
+            logs = command("docker", "logs", "--tail", "200", container(HOST_SERVICE), check=False)
+            print("HOST BUILD LOG:\n" + (logs.stdout + logs.stderr)[-16000:], flush=True)
+            for suffix in (".log", ".previous.log"):
+                log = command("docker", "exec", container(HOST_SERVICE), "tail", "-n", "80",
+                              "/data/logs/" + target + suffix, check=False)
+                if log.returncode == 0:
+                    print("HOST PROCESS LOG " + target + suffix + ":\n" + log.stdout[-12000:], flush=True)
         finally:
             if installed:
                 request = manage("request", "uninstall", target)

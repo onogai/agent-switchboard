@@ -193,3 +193,5 @@ owned disposable project.
 - Separate third-party compatibility workflow installs the pinned Coches,
   YouTube and Maverick recipes and calls one representative read-only tool each.
   External provider failures are reported separately from the deterministic suite.
+
+Dependency preparation uses version-local disk-backed uv/npm caches so large dependency sets do not exhaust the RAM-backed `/tmp`. The build caches are removed after preparation; the runtime tmpfs limit is unchanged.

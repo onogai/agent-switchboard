@@ -4,6 +4,7 @@ on:
     branches: [feat/mcp-host-integration]
     paths:
       - '.github/workflows/host-third-party.yml'
+      - 'installer/host_contract.py'
   workflow_dispatch:
 permissions:
   contents: read

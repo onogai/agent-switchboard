@@ -21,3 +21,6 @@ integration must call `python scripts/check-host-recipe-plan.py <host-checkout>`
 against the exact Host image source revision. Do not fetch code at runtime
 or trust Host-generated approval text. A deployment version with an
 incompatible planner must not be used.
+
+- Pip-based Python recipes may specify exact `python_dependencies` in the application venv (e.g. `mcp==1.26.0`). `python_packages` remains the separate auxiliary tools venv. Both are part of the immutable reviewed plan.
+- Preparation uses version-local disk-backed dependency caches, removed after installation; runtime `/tmp` remains bounded.

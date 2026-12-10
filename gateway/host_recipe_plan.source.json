@@ -1,6 +1,6 @@
 {
   "repository": "onogai/agent-switchboard-mcp-host",
-  "commit": "c1043066d8b5dbd8a6dd0add6df230741e21c198",
+  "commit": "0bb275f5fd5363f6d0e8aaed1411670ded4480d3",
   "path": "host/recipes.py",
-  "git_blob_sha": "1a55d32bc34b86771d3e867670c148d2daa308ee"
+  "git_blob_sha": "da88ffd64a077fd44caf5ed4e2c0ec29f1d6e7f5"
 }
