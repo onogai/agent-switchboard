@@ -1,4 +1,4 @@
-# Switchboard Core + Manager. Add-ons own their separate Compose projects.
+# Core + Manager + Installer-managed MCP Host. Add-ons own separate projects.
 x-runtime: &runtime
   user: "${HOST_UID:?Run ./switchboard init}:${HOST_GID:?Run ./switchboard init}"
   restart: unless-stopped
@@ -64,3 +64,45 @@ services:
         published: "${MANAGER_PORT:?Use ./switchboard}"
         host_ip: "${MANAGER_BIND_ADDRESS:?Use ./switchboard}"
         protocol: tcp
+
+  # Never included in the ordinary Core/Manager up. The trusted Linux Installer
+  # creates it stopped, verifies firewall and topology, then starts its ID.
+  mcp_host:
+    profiles: [host-managed]
+    image: "${MCP_HOST_IMAGE:?Use ./switchboard}"
+    pull_policy: never
+    hostname: mcp-host
+    user: "${HOST_UID:?Use ./switchboard}:${HOST_GID:?Use ./switchboard}"
+    init: true
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,size=512m
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+    environment:
+      MCP_HOST_ROOT: /data
+      MCP_HOST_NAME: mcp-host
+      MCP_HOST_BOOT_PASSIVE: "1"
+    dns: ["1.1.1.1", "9.9.9.9"]
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    volumes:
+      - type: bind
+        source: "${MCP_HOST_STATE_ROOT:?Use ./switchboard}"
+        target: /data
+        bind:
+          create_host_path: false
+    networks:
+      host_isolation:
+        ipv4_address: "${MCP_HOST_IP:?Use ./switchboard}"
+        aliases: [mcp-host]
+
+networks:
+  host_isolation:
+    external: true
+    name: "${MCP_HOST_NETWORK:?Use ./switchboard}"

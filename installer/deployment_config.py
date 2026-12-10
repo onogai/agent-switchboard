@@ -9,8 +9,11 @@ import stat
 import subprocess
 from pathlib import Path
 
+from .host_contract import HOST_SERVICE, HOST_IMAGE, HOST_IP, NETWORK
+
 PROJECT = "agent-switchboard"
-SERVICES = frozenset({"mcp", "infrastructure_admin"})
+CORE_SERVICES = frozenset({"mcp", "infrastructure_admin"})
+SERVICES = CORE_SERVICES | {HOST_SERVICE}
 DEFAULTS = {
     "BIND_ADDRESS": "127.0.0.1",
     "MCP_PORT": "18766",
@@ -175,7 +178,7 @@ def container_matches(details: dict, service: str, root: Path,
             and not nested
             and len(mounts) == 1
             and mounts[0]["Type"] == "bind"
-            and mounts[0]["Source"] == str(root)
+            and mounts[0]["Source"] == str(root.parent / "mcp-host" if service == HOST_SERVICE else root)
             and mounts[0]["RW"] is True
         )
     except (KeyError, TypeError, AttributeError):
@@ -211,7 +214,7 @@ def verify_project(root: Path, *, settings: dict[str, str] | None = None) -> dic
             if service in owned or not container_matches(row, service, root, uid, gid):
                 raise ValueError
             owned[service] = row
-            if settings is not None:
+            if settings is not None and service != HOST_SERVICE:
                 if row["State"]["Running"] is not True:
                     raise InstallError(f"{service} is not running")
                 target, bind, port = (("8766/tcp", "BIND_ADDRESS", "MCP_PORT")
@@ -229,7 +232,7 @@ def verify_project(root: Path, *, settings: dict[str, str] | None = None) -> dic
                                if value.startswith("ADMIN_SECURE_COOKIE=")]
                     if cookies != ["ADMIN_SECURE_COOKIE=" + settings["ADMIN_SECURE_COOKIE"]]:
                         raise InstallError("Manager cookie policy differs from deployment settings; run up")
-        if settings is not None and owned.keys() != SERVICES:
+        if settings is not None and not CORE_SERVICES <= owned.keys():
             raise InstallError("Core and Manager are not both running")
         return owned
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -242,6 +245,8 @@ def compose_command(checkout: Path, root: Path, settings: dict[str, str],
     uid, gid = operator_identity()
     values = effective_settings(settings) | {
         "HOST_UID": uid, "HOST_GID": gid, "SWITCHBOARD_STATE_ROOT": str(root),
+        "MCP_HOST_STATE_ROOT": str(root.parent / "mcp-host"),
+        "MCP_HOST_IMAGE": HOST_IMAGE, "MCP_HOST_IP": HOST_IP, "MCP_HOST_NETWORK": NETWORK,
     }
     # Keep Docker connection settings (DOCKER_HOST, context, etc.), not Compose
     # options from the caller's shell. Explicit assignments override shell values.

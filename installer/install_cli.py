@@ -202,8 +202,15 @@ def up() -> None:
 
 
 def start_services() -> None:
-    run("up", "-d", "--no-build", "mcp", "infrastructure_admin")
-    print("Started Core and Manager")
+    from installer import host_deployment
+    with host_deployment.lifecycle_lock(STATE):
+        host_deployment.stop_for_reconcile(STATE)
+        run("up", "-d", "--no-build", "mcp", "infrastructure_admin")
+        print("Started Core and Manager")
+        try:
+            host_deployment.reconcile(STATE, run)
+        except (InstallError, OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"WARNING: MCP Host unavailable (fail closed): {exc}", file=sys.stderr)
 
 
 class IngressPolicyDenied(InstallError):
@@ -263,6 +270,13 @@ def doctor() -> None:
         "infrastructure_admin.provision", "validate")
     print("PASS: Persistent state integrity and effective Docker bindings")
     print("PASS: Manager session; PIN " + ("required" if session["pin_required"] else "intentionally disabled"))
+    from installer import host_deployment
+    try:
+        with host_deployment.lifecycle_lock(STATE):
+            host = host_deployment.status(STATE)
+        print("MCP Host: " + host["observed"])
+    except (InstallError, OSError, ValueError) as exc:
+        print(f"WARNING: MCP Host unavailable (fail closed): {exc}", file=sys.stderr)
     print("NOTE: HTTPS reverse proxy, public OAuth login and external MCP access require end-to-end verification")
 
 
@@ -291,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
     choices.add_parser("init", help="Provision new state or validate retained state without starting services")
     admin = choices.add_parser("admin", help="Manager security administration")
     admin.add_argument("command", choices=["set-pin"])
-    choices.add_parser("up", help="Build and start only Core and Manager")
+    choices.add_parser("up", help="Reconcile Core, Manager and physical Host intent")
     choices.add_parser("doctor", help="Check deployment readiness")
     choices.add_parser("restart-core", help="Apply saved OAuth configuration by restarting Core")
     args = parser.parse_args(argv)
