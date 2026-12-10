@@ -33,6 +33,26 @@ class ControlMCPTests(unittest.IsolatedAsyncioTestCase):
         r.set_tool("switchboard/" + name, {"review": True, "grants": [profile]})
         return r.public_tool("switchboard_" + name, profile)
 
+    async def test_host_tools_create_requests_but_cannot_approve(self):
+        from gateway.host_operations import OperationStore
+        store = OperationStore.for_registry(self.registry)
+        store.provision()
+        store.set_runtime_intent(True)
+        names = {t["id"] for t in self.registry.tools() if t["source_id"] == "switchboard"}
+        self.assertIn("switchboard/host_request", names)
+        self.assertFalse(any("host_" in n and ("approve" in n or "decision" in n or "reject" in n)
+                             for n in names))
+        self.assertIsNone(self.registry.public_tool("switchboard_host_request", "interactive"))
+        put = await self.activate("host_recipe_put")
+        request = await self.activate("host_request")
+        recipe = {"repository": "https://github.com/example/server.git", "commit": "a"*40,
+                  "recipe": "python-project", "transport": "stdio", "command": ["server"]}
+        await put.run({"recipe_id": "example", "recipe": recipe})
+        result = await request.run({"action": "install", "target": "example", "recipe_id": "example"})
+        self.assertEqual("pending", result.structured_content["status"])
+        self.assertIsNone(store.claim_approved_request())
+        self.assertIsNone(self.registry.public_tool("switchboard_host_request", "unattended"))
+
     async def test_control_tools_start_in_review_without_grants(self):
         items = [t for t in self.registry.tools() if t["source_id"] == "switchboard"]
         self.assertGreaterEqual(len(items), 13)

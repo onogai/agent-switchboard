@@ -4,7 +4,6 @@ Manager, control MCP and the local CLI share this service. Only the Gateway
 worker executes approved operations. Human decision entry points must
 authenticate independently before calling decide_human().
 """
-from contextlib import closing
 from pathlib import PurePosixPath
 
 from . import host_deployments as hd, host_recipe_plan as recipes

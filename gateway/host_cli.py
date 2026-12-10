@@ -1,0 +1,65 @@
+"""Trusted host-local CLI. Invoke only through Docker exec into selected Core.
+
+No network listener, no separate Host installation path. Human decisions
+require the exact digest from a separately inspected immutable plan.
+"""
+import argparse
+import json
+import sys
+
+from .host_management import HostManagement
+from .registry import Registry, RegistryError
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("recipes")
+    commands.add_parser("installed")
+    commands.add_parser("operations")
+    put = commands.add_parser("recipe-put")
+    put.add_argument("recipe_id")
+    delete = commands.add_parser("recipe-delete")
+    delete.add_argument("recipe_id")
+    request = commands.add_parser("request")
+    request.add_argument("operation", choices=["install", "update", "uninstall"])
+    request.add_argument("target")
+    request.add_argument("--recipe")
+    inspect = commands.add_parser("inspect")
+    inspect.add_argument("operation_id")
+    for action in ("approve", "reject"):
+        decision = commands.add_parser(action)
+        decision.add_argument("operation_id")
+        decision.add_argument("--digest", required=True)
+    args = parser.parse_args(argv)
+    service = HostManagement(Registry())
+    try:
+        if args.action == "recipe-put":
+            raw = sys.stdin.read(150001)
+            if len(raw) > 150000:
+                raise ValueError("Recipe too large")
+            result = service.put_recipe(args.recipe_id, json.loads(raw))
+        elif args.action == "recipe-delete":
+            result = service.delete_recipe(args.recipe_id)
+        elif args.action == "request":
+            result = service.create_request(args.operation, args.target, args.recipe)
+        elif args.action == "inspect":
+            result = service.operation(args.operation_id)
+        elif args.action in ("approve", "reject"):
+            result = service.decide_human(args.operation_id, args.digest,
+                                          approve=args.action == "approve", actor="local-operator")
+        elif args.action == "recipes":
+            result = service.list_recipes()
+        elif args.action == "operations":
+            result = service.operations()
+        else:
+            result = service.installed()
+        print(json.dumps(result, indent=2))
+        return 0
+    except (ValueError, RegistryError, OSError) as exc:
+        print(f"Host management: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
