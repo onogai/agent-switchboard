@@ -8,6 +8,7 @@ on:
       - 'compose.yaml'
       - 'tests/integration/host_deployment.py'
       - 'tests/integration/host_browser.py'
+      - 'gateway/host_recipe_plan.source.json'
       - 'tests/integration/host_firewall.py'
       - 'tests/integration/reset_docker.py'
       - '.github/workflows/host-deployment-integration.yml'
