@@ -50,6 +50,8 @@ class Backend:
             if self.prepare_started is not None:
                 self.prepare_started.set()
                 await self.prepare_release.wait()
+                if not self.active:
+                    raise RuntimeError("Preparation cancelled")
             if self.fail_prepare:
                 raise RuntimeError("dependency build failed")
             key = body["recipe"]["id"], body["version"]
@@ -57,6 +59,8 @@ class Backend:
             return {"id": key[0], "version": key[1], "port": body["port"]}
         if path == "/runtime":
             self.active = body["enabled"]
+            if not self.active and self.prepare_release is not None:
+                self.prepare_release.set()
             for row in self.rows.values():
                 self.update_process(row)
             return {}
@@ -196,6 +200,49 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.store.set_runtime_intent(True)
         await self.backend.request("/runtime", {"enabled": True})
         self.assertTrue(await self.e.verify_authoritative_version("example"))
+        self.assertTrue(self.granted())
+
+    async def test_disable_during_preparation_and_reactivate(self):
+        old = await self.initial()
+        self.backend.prepare_started = asyncio.Event()
+        self.backend.prepare_release = asyncio.Event()
+        op = self.approved("update")
+        task = asyncio.create_task(self.e.execute(op))
+        try:
+            await asyncio.wait_for(self.backend.prepare_started.wait(), 2)
+            request = self.store.queue_lifecycle("disable")
+            await asyncio.wait_for(task, 5)
+        finally:
+            self.backend.prepare_release.set()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(self.store.lifecycle_requests()[0]["id"], request["id"])
+        self.assertEqual(self.store.lifecycle_requests()[0]["status"], "succeeded")
+        self.assertEqual(self.store.get_operation(op["id"])["status"], "failed")
+        self.assertFalse(self.store.runtime_activation_requested())
+        self.assertTrue(self.store.installation_record("example")["enabled"])
+        self.assertEqual(self.state()["committed_version"], old["id"])
+        self.assertTrue(self.state()["gate_closed"])
+        self.assertFalse(self.granted())
+        self.store.queue_lifecycle("enable")
+        self.assertTrue(await self.e.lifecycle.process_next())
+        self.assertEqual(self.store.lifecycle_requests()[0]["status"], "succeeded")
+        self.assertTrue(self.granted())
+        self.assertEqual(self.backend.rows["example"]["version"], old["id"])
+
+    async def test_individual_lifecycle_defers_and_activates_update(self):
+        old = await self.initial()
+        self.store.queue_lifecycle("stop", "example")
+        await self.e.lifecycle.process_next()
+        self.assertFalse(self.granted())
+        self.assertFalse(self.store.installation_record("example")["enabled"])
+        op = self.approved("update")
+        await self.e.execute(op)
+        self.assertEqual(self.store.get_operation(op["id"])["status"], "deferred")
+        self.assertEqual(self.state()["committed_version"], old["id"])
+        self.store.queue_lifecycle("start", "example")
+        await self.e.lifecycle.process_next()
+        self.assertEqual(self.store.lifecycle_requests()[0]["status"], "succeeded")
+        self.assertEqual(self.store.get_operation(op["id"])["status"], "succeeded")
         self.assertTrue(self.granted())
 
     async def test_unrendered_internal_request_never_executes(self):

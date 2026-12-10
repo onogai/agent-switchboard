@@ -75,6 +75,15 @@ class OperationStore:
                     outcome TEXT
                 );
                 CREATE UNIQUE INDEX host_one_running ON operations(status) WHERE status='running';
+                CREATE TABLE lifecycle_requests (
+                    id TEXT PRIMARY KEY,
+                    action TEXT NOT NULL CHECK(action IN ('enable','disable','start','stop','restart')),
+                    target TEXT REFERENCES installations(id),
+                    status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed','cancelled')),
+                    outcome TEXT,
+                    CHECK((target IS NULL) = (action IN ('enable','disable')))
+                );
+                CREATE UNIQUE INDEX host_one_lifecycle ON lifecycle_requests(status) WHERE status='running';
             """)
 
     @classmethod
@@ -92,6 +101,7 @@ class OperationStore:
             db.execute("SELECT id,revision,installed,enabled FROM installations LIMIT 0")
             db.execute("SELECT id,target,action,expected_revision,snapshot,digest,status,phase,"
                        "decided_by,outcome FROM operations LIMIT 0")
+            db.execute("SELECT id,action,target,status,outcome FROM lifecycle_requests LIMIT 0")
 
     @contextmanager
     def worker_lock(self):
@@ -143,6 +153,75 @@ class OperationStore:
     def _runtime_activation_requested(db):
         return bool(db.execute("SELECT enabled FROM runtime WHERE id=1").fetchone()[0])
 
+    @staticmethod
+    def _runtime_accepting_requests(db):
+        return OperationStore._runtime_activation_requested(db) and not db.execute(
+            "SELECT 1 FROM lifecycle_requests WHERE target IS NULL AND status IN ('queued','running')"
+        ).fetchone()
+
+    def queue_lifecycle(self, action, target=None):
+        """Submit intent to the single Gateway worker; never call the backend here."""
+        if action not in ("enable", "disable", "start", "stop", "restart"):
+            raise OperationError("Unknown lifecycle action")
+        if (target is None) != (action in ("enable", "disable")):
+            raise OperationError("Global actions have no installation target")
+        with self.write() as db:
+            if target is not None:
+                row = db.execute("SELECT installed,enabled FROM installations WHERE id=?", (_id(target),)).fetchone()
+                if row is None or not row["installed"]:
+                    raise OperationError("Unknown installed MCP")
+                if action == "restart" and (not row["enabled"] or not self._runtime_accepting_requests(db)):
+                    raise OperationError("Restart requires an enabled installation and active runtime intent")
+            existing = db.execute(
+                "SELECT * FROM lifecycle_requests WHERE target IS ? AND status IN ('queued','running') "
+                "ORDER BY rowid DESC", (target,)).fetchall()
+            if existing and existing[0]["action"] == action:
+                return dict(existing[0])
+            if action == "disable":
+                # Disable takes priority, including over a queued enable.
+                db.execute("UPDATE lifecycle_requests SET status='cancelled',outcome='Superseded by disable' "
+                           "WHERE action='enable' AND status='queued'")
+            elif existing:
+                raise OperationError("A lifecycle transition is already pending for this target")
+            request_id = uuid.uuid4().hex
+            db.execute("INSERT INTO lifecycle_requests(id,action,target,status) VALUES(?,?,?,'queued')",
+                       (request_id, action, target))
+            return dict(db.execute("SELECT * FROM lifecycle_requests WHERE id=?", (request_id,)).fetchone())
+
+    def claim_lifecycle(self, actions=None):
+        """Only the Gateway worker calls this, including during preparation."""
+        with self.write() as db:
+            running = db.execute("SELECT 1 FROM lifecycle_requests WHERE status='running'").fetchone()
+            if running:
+                return None
+            query = "SELECT * FROM lifecycle_requests WHERE status='queued'"
+            parameters = []
+            if actions is not None:
+                query += " AND action IN (" + ",".join("?" for _ in actions) + ")"
+                parameters.extend(actions)
+            row = db.execute(query + " ORDER BY action!='disable',rowid LIMIT 1", parameters).fetchone()
+            if row is None:
+                return None
+            db.execute("UPDATE lifecycle_requests SET status='running' WHERE id=?", (row["id"],))
+            return {**dict(row), "status": "running"}
+
+    def interrupted_lifecycle(self):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT * FROM lifecycle_requests WHERE status='running'").fetchone()
+            return dict(row) if row is not None else None
+
+    def finish_lifecycle(self, request_id, *, succeeded, outcome):
+        with self.write() as db:
+            changed = db.execute("UPDATE lifecycle_requests SET status=?,outcome=? WHERE id=? AND status='running'",
+                                 ("succeeded" if succeeded else "failed", outcome, request_id)).rowcount
+            if changed != 1:
+                raise OperationError("Lifecycle request is not running")
+
+    def lifecycle_requests(self, limit=30):
+        with closing(self.connect()) as db:
+            return [dict(row) for row in db.execute(
+                "SELECT * FROM lifecycle_requests ORDER BY rowid DESC LIMIT ?", (limit,))]
+
     def set_runtime_intent(self, enabled):
         if type(enabled) is not bool:
             raise OperationError("Expected boolean activation intent")
@@ -186,7 +265,7 @@ class OperationStore:
         if action not in ("install", "update", "uninstall"):
             raise OperationError("Unsupported Host operation")
         with self.write() as db:
-            if action != "uninstall" and not self._runtime_activation_requested(db):
+            if action != "uninstall" and not self._runtime_accepting_requests(db):
                 raise OperationError("Host runtime is passive or disabling")
             db.execute("INSERT OR IGNORE INTO installations(id) VALUES(?)", (target,))
             installation = db.execute("SELECT * FROM installations WHERE id=?", (target,)).fetchone()
@@ -229,7 +308,7 @@ class OperationStore:
                 raise OperationError("Stale or already decided Host operation")
             if require_plan and not isinstance(json.loads(row["snapshot"]).get("plan"), dict):
                 raise OperationError("Request has no trusted rendered plan; prepare a new request")
-            if approve and row["action"] != "uninstall" and not self._runtime_activation_requested(db):
+            if approve and row["action"] != "uninstall" and not self._runtime_accepting_requests(db):
                 raise OperationError("Host runtime is passive or disabling")
             db.execute("UPDATE operations SET status=?,phase=?,decided_by=? WHERE id=?",
                        ("approved" if approve else "rejected", "queued" if approve else "finished",
@@ -255,7 +334,8 @@ class OperationStore:
     def claim_approved_request(self):
         """Atomically reserve one execution. Interrupted work is not replayed."""
         with self.write() as db:
-            if db.execute("SELECT 1 FROM operations WHERE status='running'").fetchone():
+            if db.execute("SELECT 1 FROM operations WHERE status='running'").fetchone() or db.execute(
+                    "SELECT 1 FROM lifecycle_requests WHERE status IN ('queued','running')").fetchone():
                 return None
             for row in db.execute("SELECT * FROM operations o WHERE status='approved' AND NOT EXISTS "
                                   "(SELECT 1 FROM operations d WHERE d.target=o.target AND d.status='deferred') "

@@ -76,6 +76,27 @@ class HostOperationTests(unittest.TestCase):
         self.store.set_runtime_intent(True)
         self.assertEqual(self.prepare()["expected_revision"], 0)
 
+    def test_lifecycle_disable_immediately_blocks_new_approvals_and_claims(self):
+        self.store.set_runtime_intent(True)
+        pending = self.prepare()
+        queued = self.prepare(target="other")
+        self.approve(queued)
+        request = self.store.queue_lifecycle("disable")
+        self.assertEqual(request, self.store.queue_lifecycle("disable"))
+        with self.assertRaises(OperationError):
+            self.prepare(target="third")
+        with self.assertRaises(OperationError):
+            self.approve(pending)
+        self.assertIsNone(self.store.claim_approved_request())
+        claimed = self.store.claim_lifecycle()
+        self.assertEqual(request["id"], claimed["id"])
+        with self.assertRaises(OperationError):
+            self.store.queue_lifecycle("enable")
+        self.store.set_runtime_intent(False)
+        self.store.finish_lifecycle(claimed["id"], succeeded=True, outcome="passive")
+        self.assertEqual(self.store.get_operation(queued["id"])["status"], "cancelled")
+        self.assertEqual(self.store.queue_lifecycle("enable")["status"], "queued")
+
     def test_deferred_candidate_does_not_block_other_sources(self):
         self.store.set_runtime_intent(True)
         first = self.prepare()

@@ -13,6 +13,7 @@ from fastmcp import Client
 from . import discovery, host_deployments as hd
 from .host_backend import HostBackend, HostError
 from .host_management import render_reserved_plan, render_uninstall_plan
+from .host_lifecycle import HostLifecycle
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ class HostExecutor:
         # The worker owns runtime actions. Future lifecycle entry points must
         # use this same lock for final intent changes and publication.
         self.lifecycle_lock = asyncio.Lock()
+        self.lifecycle = HostLifecycle(self)
 
     @staticmethod
     def _deployment_identity(state):
@@ -135,7 +137,7 @@ class HostExecutor:
             while True:
                 _, row = await self._runtime_installation(target)
                 if row is None or (row.get("installed") is False
-                                   and row.get("process", {}).get("status") == "stopped"):
+                                   and row.get("process", {}).get("status") in ("stopped", "exited", "failed")):
                     return
                 await asyncio.sleep(.2)
 
@@ -152,6 +154,25 @@ class HostExecutor:
 
     async def _record_outcome(self, op, committed, outcome):
         return await asyncio.to_thread(self.store.record_outcome, op["id"], committed=committed, outcome=outcome)
+
+    async def _prepare_candidate(self, body):
+        """Cooperatively handle a global disable without a second worker."""
+        task = asyncio.create_task(self.backend.request("/prepare", body, timeout=1800))
+        try:
+            while not task.done():
+                await asyncio.wait({task}, timeout=.25)
+                # Disable does not wait for the backend's preparation lock.
+                if await self.lifecycle.process_next(("disable",)):
+                    raise HostError("Preparation interrupted by runtime disable")
+            result = task.result()
+            # A stop received during preparation takes effect before cutover.
+            while await self.lifecycle.process_next(("disable", "stop")):
+                pass
+            return result
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def execute(self, op):
         """Execute a claimed request, including a previously prepared candidate."""
@@ -176,8 +197,8 @@ class HostExecutor:
                         raise HostError("Previous backend work is still in progress")
                     if not await self._runtime_activation_requested():
                         raise HostError("Host runtime is passive or disabling")
-                    result = await self.backend.request("/prepare", {
-                        "recipe": recipe, "port": reserved["port"], "version": version}, timeout=1800)
+                    result = await self._prepare_candidate({
+                        "recipe": recipe, "port": reserved["port"], "version": version})
                     if result != {"id": target, "port": reserved["port"], "version": version}:
                         raise HostError("Host preparation returned a mismatched identity")
                     await self._set_phase(op, "prepared")
@@ -220,7 +241,7 @@ class HostExecutor:
         except Exception as exc:
             await self.recover(op, reason=f"{type(exc).__name__}: {str(exc)[:300]}")
 
-    async def _restore_authoritative_version(self, target, state):
+    async def _restore_authoritative_version(self, target, state, *, restart=False):
         """Restore the authoritative version, without dependency work."""
         version = state["committed_version"]
         if version is None:
@@ -255,6 +276,8 @@ class HostExecutor:
             if not active or not individual or not status["runtime"].get("enabled"):
                 # Verification awaits an explicit lifecycle activation; gate stays closed.
                 return False
+            if restart:
+                await self.backend.request("/lifecycle", {"id": target, "action": "restart"})
             process = await self._wait_ready(target, state, version)
         await self._reconcile_catalog(target, state, version, process, restore=True)
         return True
@@ -305,8 +328,18 @@ class HostExecutor:
         """One worker; schedule separately from Gateway startup discovery."""
         with self.store.worker_lock():
             await asyncio.to_thread(self.store.validate)
+            interrupted = await asyncio.to_thread(self.store.interrupted_lifecycle)
+            if interrupted is not None and interrupted["action"] == "disable":
+                await self.lifecycle.apply(interrupted, interrupted=True)
+                interrupted = None
+            if interrupted is None:
+                await self.lifecycle.process_next(("disable",))
             await self.recover_interrupted_operation()
+            if interrupted is not None:
+                await self.lifecycle.apply(interrupted, interrupted=True)
             while True:
+                if await self.lifecycle.process_next():
+                    continue
                 op = await asyncio.to_thread(self.store.claim_approved_request)
                 if op is None:
                     await asyncio.sleep(1)
