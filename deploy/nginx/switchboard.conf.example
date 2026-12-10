@@ -1,0 +1,32 @@
+# Install this as /etc/nginx/sites-available/switchboard on the Nginx host.
+# Replace mcp.example.org and the proxy_pass upstream before enabling.
+# Certbot's Nginx plugin will add TLS listeners and HTTP -> HTTPS redirect.
+# This is a *public MCP* virtual host; Manager is deliberately excluded.
+server {
+    listen 80;
+    server_name mcp.example.org;
+
+    # Never route the private Manager UI/API through public MCP origin.
+    location ^~ /admin/ {
+        return 404;
+    }
+
+    location / {
+        # Same-host Nginx: http://127.0.0.1:18766
+        # Nginx on a separate host: http://PRIVATE_GATEWAY_IP:18766
+        # (use a protected LAN or encrypted Tailscale/WireGuard hop).
+        # Do not append a URI/trailing slash: preserve OAuth and MCP paths.
+        proxy_pass http://127.0.0.1:18766;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+        # MCP may use streamed responses (SSE); do not buffer them.
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}

@@ -1,0 +1,87 @@
+name: Disposable deployment integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/public-release]
+    paths:
+      - 'installer/**'
+      - 'gateway/**'
+      - 'infrastructure_admin/**'
+      - 'admin_ui/**'
+      - 'deploy/**'
+      - 'tests/integration/**'
+      - 'tests/fixtures/**'
+      - '.gitmodules'
+      - 'switchboard_shared'
+      - 'compose.yaml'
+      - 'requirements.txt'
+      - 'switchboard'
+      - '.github/workflows/native-integration.yml'
+  pull_request:
+    paths:
+      - 'installer/**'
+      - 'gateway/**'
+      - 'infrastructure_admin/**'
+      - 'admin_ui/**'
+      - 'deploy/**'
+      - 'tests/integration/**'
+      - 'tests/fixtures/**'
+      - '.gitmodules'
+      - 'switchboard_shared'
+      - 'compose.yaml'
+      - 'requirements.txt'
+      - 'switchboard'
+      - '.github/workflows/native-integration.yml'
+permissions:
+  contents: read
+concurrency:
+  group: switchboard-deployment-integration-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  deployment:
+    # Private branch PRs test on the dedicated disposable Lima daemon.
+    # Public integration is opt-in via workflow_dispatch on GitHub-hosted runners.
+    # Private release iteration uses the push delta; PR filters are cumulative.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.repository.private &&
+       (github.event_name == 'push' ||
+        (github.event_name == 'pull_request' &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         github.head_ref != 'feat/public-release')))
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","switchboard-postgres-isolated"]') || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: 120
+    env:
+      SWITCHBOARD_TEST_DEPLOYMENT_DOCKER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: true
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify dedicated Docker environment
+        run: |
+          test "$(id -u)" -ne 0
+          test "$(id -g)" -ne 0
+          docker version
+          docker compose version
+          test -z "$(docker ps -aq)"
+          test -z "$(docker volume ls -q)"
+      - name: Core acceptance and fresh-checkout retained reinstall
+        run: python3 tests/integration/core_acceptance.py
+      - name: Registry, grants, discovery, retained state and Activity
+        run: python3 tests/integration/registry_acceptance.py
+      - name: Tasks-owned PostgreSQL, actual schedule and Manager/Gateway
+        run: python3 tests/integration/tasks.py
+      - name: Tasks standalone Docker and sandbox regression
+        run: python3 tests/integration/tasks.py --standalone
+      - name: Native add-on packages and Core integration
+        run: python3 tests/integration/native_addons.py
+      - name: Verify Docker environment was cleaned
+        if: always()
+        run: |
+          docker ps -a --format '{{.Names}} {{.Status}}'
+          docker volume ls
+          test -z "$(docker ps -aq)"
+          test -z "$(docker volume ls -q)"

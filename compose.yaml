@@ -1,0 +1,66 @@
+# Switchboard Core + Manager. Add-ons own their separate Compose projects.
+x-runtime: &runtime
+  user: "${HOST_UID:?Run ./switchboard init}:${HOST_GID:?Run ./switchboard init}"
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:rw,nosuid,noexec,size=64m
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options: {max-size: "5m", max-file: "2"}
+
+x-env-files: &env-files
+  - "${SWITCHBOARD_STATE_ROOT:?Use ./switchboard}/secrets.env"
+
+services:
+  mcp:
+    <<: *runtime
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.core
+    image: switchboard-core:local
+    environment:
+      HOME: /data
+      XDG_DATA_HOME: /data
+      GATEWAY_DB_PATH: /data/gateway.sqlite3
+      GATEWAY_MASTER_KEY_FILE: /data/gateway-master.key
+      FASTMCP_HOME: /data/provider
+    volumes:
+      - type: bind
+        source: "${SWITCHBOARD_STATE_ROOT:?Use ./switchboard}"
+        target: /data
+        bind:
+          create_host_path: false
+    ports:
+      - target: 8766
+        published: "${MCP_PORT:?Use ./switchboard}"
+        host_ip: "${BIND_ADDRESS:?Use ./switchboard}"
+        protocol: tcp
+
+  infrastructure_admin:
+    <<: *runtime
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.manager
+    image: switchboard-manager:local
+    env_file: *env-files
+    environment:
+      HOME: /data
+      XDG_DATA_HOME: /data
+      ADMIN_DB_PATH: /data/admin.sqlite3
+      GATEWAY_DB_PATH: /data/gateway.sqlite3
+      GATEWAY_MASTER_KEY_FILE: /data/gateway-master.key
+      ADMIN_SECURE_COOKIE: "${ADMIN_SECURE_COOKIE:?Use ./switchboard}"
+    volumes:
+      - type: bind
+        source: "${SWITCHBOARD_STATE_ROOT:?Use ./switchboard}"
+        target: /data
+        bind:
+          create_host_path: false
+    ports:
+      - target: 8768
+        published: "${MANAGER_PORT:?Use ./switchboard}"
+        host_ip: "${MANAGER_BIND_ADDRESS:?Use ./switchboard}"
+        protocol: tcp
