@@ -8,7 +8,7 @@ from contextlib import closing
 
 from fastmcp import Client
 
-from . import source_policy, rest_adapter
+from . import source_policy, rest_adapter, host_deployments
 from .contracts import _json, _fingerprint, _compatible, _SYNC_FIELDS, public_contract, validate_contract
 from .health_status import capture_rate_limit, failure_health
 from .log_redaction import protect_url
@@ -90,15 +90,25 @@ async def refresh_source(source, *, control, upstream_transport, record_health, 
     await asyncio.to_thread(store_discovery, source, tools,
                             upstream_instructions=upstream_instructions)
 
-def store_discovery(connect, source, tools, *, upstream_instructions=UNSET):
+def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, deployment=None):
     source_id = source["id"]
     seen = set()
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         current = db.execute("SELECT revision,enabled,trusted FROM sources WHERE id=?", (source_id,)).fetchone()
-        if current is None or not current["enabled"] or (
-                "revision" in source and current["revision"] != source["revision"]):
-            # A stale discovery cannot overwrite a newly configured upstream.
+        if current is None:
+            return False
+        owned = host_deployments.owned(db, source_id)
+        if deployment is not None:
+            # Only the trusted executor supplies the current candidate identity.
+            # Operator enabled state is independent of deployment discovery.
+            if not host_deployments.matches_candidate(owned, deployment) or current["trusted"] != 0:
+                return False
+        elif (not current["enabled"]
+              or ("revision" in source and current["revision"] != source["revision"])
+              or (owned is not None and (owned["gate_closed"] or "revision" not in source))):
+            # Ordinary discovery cannot publish a gated candidate, even if it
+            # started before cutover. Owned ordinary observations require revision.
             return False
         for tool in tools:
             upstream_name = tool["name"]
@@ -189,5 +199,7 @@ def store_discovery(connect, source, tools, *, upstream_instructions=UNSET):
                        "retry_after=NULL,refresh_requested=0,"
                        "catalog_checked_at=?,catalog_revision=revision WHERE id=?",
                        (_now(), _now(), source_id))
+        if deployment is not None:
+            host_deployments.commit_candidate(db, source_id, deployment)
     return True
 

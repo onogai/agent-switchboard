@@ -14,4 +14,7 @@ _APPROVAL_FILTER = (
     "s.kind IN ('http','http-get','control') AND s.enabled=1 AND p.enabled=1 "
     "AND t.status='active' AND (t.parent_id IS NULL OR parent.status='active')"
 )
-_EXECUTABLE_FILTER = _APPROVAL_FILTER + " AND (" + _EFFECTIVE_PRESENT + ")=1"
+_PRESENT_FILTER = _APPROVAL_FILTER + " AND (" + _EFFECTIVE_PRESENT + ")=1"
+_EXECUTABLE_FILTER = _PRESENT_FILTER + (
+    " AND NOT EXISTS (SELECT 1 FROM host_deployments hd WHERE hd.source_id=s.id AND hd.gate_closed=1)"
+)

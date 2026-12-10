@@ -1,0 +1,117 @@
+"""Registry-owned deployment identity, gate and authoritative commit marker.
+
+Internal trusted executor API. No generic source-management route may change
+these records. Actual process admission/drain and verified recovery are the
+responsibility of the Gateway operation executor.
+"""
+import re
+from contextlib import closing
+
+from .registry_errors import RegistryError, RegistryConflict
+
+SCHEMA = """
+CREATE TABLE host_deployments (
+    source_id TEXT PRIMARY KEY REFERENCES sources(id),
+    port INTEGER NOT NULL UNIQUE CHECK(port BETWEEN 8100 AND 8999),
+    http_path TEXT NOT NULL,
+    gate_closed INTEGER NOT NULL DEFAULT 1 CHECK(gate_closed IN (0,1)),
+    generation INTEGER NOT NULL DEFAULT 0,
+    operation_id TEXT,
+    candidate_version TEXT,
+    committed_generation INTEGER,
+    committed_version TEXT,
+    committed_operation TEXT
+)
+"""
+
+# Query in a transaction with the source mutation. The FK is intentionally
+# not cascading: owned source identity survives uninstall.
+def owned(db, source_id):
+    return db.execute("SELECT * FROM host_deployments WHERE source_id=?", (source_id,)).fetchone()
+
+
+def reserve(connect, source_id, http_path):
+    if (not isinstance(source_id, str) or not re.fullmatch(r"[a-z][a-z0-9]{0,31}", source_id)
+            or source_id in ("local", "switchboard")
+            or not isinstance(http_path, str) or not re.fullmatch(r"/[A-Za-z0-9_/-]+", http_path)
+            or "//" in http_path):
+        raise RegistryError("Invalid owned Host endpoint")
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = owned(db, source_id)
+        if row is not None:
+            if row["http_path"] != http_path:
+                raise RegistryConflict("Owned Host endpoint path cannot change")
+            return dict(row)
+        if db.execute("SELECT 1 FROM sources WHERE id=?", (source_id,)).fetchone():
+            raise RegistryConflict("Host identity conflicts with an existing source")
+        used = {r[0] for r in db.execute("SELECT port FROM host_deployments")}
+        port = next((p for p in range(8100, 9000) if p not in used), None)
+        if port is None:
+            raise RegistryError("No free Host port")
+        endpoint = f"http://mcp-host:{port}{http_path}"
+        db.execute("INSERT INTO sources(id,kind,url,auth_type,trusted) VALUES(?,'http',?,'none',0)",
+                   (source_id, endpoint))
+        db.execute("INSERT INTO host_deployments(source_id,port,http_path) VALUES(?,?,?)",
+                   (source_id, port, http_path))
+        return dict(owned(db, source_id))
+
+
+def get(connect, source_id):
+    with closing(connect()) as db:
+        row = owned(db, source_id)
+        if row is None:
+            raise RegistryError("Unknown owned Host source")
+        return dict(row)
+
+
+def begin(connect, source_id, operation_id, candidate_version):
+    """Persist cutover intent and fence old ordinary discovery before swap."""
+    if any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{32}", value)
+           for value in (operation_id, candidate_version)):
+        raise RegistryError("Invalid Host deployment identity")
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = owned(db, source_id)
+        if row is None:
+            raise RegistryError("Unknown owned Host source")
+        if row["operation_id"] == operation_id:
+            if row["candidate_version"] != candidate_version:
+                raise RegistryConflict("Operation candidate changed")
+            return dict(row)
+        if row["gate_closed"] and row["operation_id"] is not None:
+            raise RegistryConflict("Previous Host deployment requires recovery")
+        db.execute("UPDATE host_deployments SET gate_closed=1,generation=generation+1,"
+                   "operation_id=?,candidate_version=? WHERE source_id=?",
+                   (operation_id, candidate_version, source_id))
+        db.execute("UPDATE sources SET revision=revision+1,refresh_requested=0 WHERE id=?", (source_id,))
+        return dict(owned(db, source_id))
+
+
+def matches_candidate(row, deployment):
+    return (row is not None and row["gate_closed"] == 1
+            and row["generation"] == deployment["generation"]
+            and row["operation_id"] == deployment["operation_id"]
+            and row["candidate_version"] == deployment["version"]
+            and row["committed_generation"] != row["generation"])
+
+
+def commit_candidate(db, source_id, deployment):
+    """Called ONLY inside store_discovery's authoritative SQLite transaction."""
+    db.execute("UPDATE host_deployments SET committed_generation=generation,"
+               "committed_version=candidate_version,committed_operation=operation_id WHERE source_id=?",
+               (source_id,))
+
+
+def open_committed(connect, source_id, deployment):
+    """Executor calls after independently verifying runtime and lifecycle intent."""
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = owned(db, source_id)
+        if (row is None or row["generation"] != deployment["generation"]
+                or row["committed_generation"] != deployment["generation"]
+                or row["committed_operation"] != deployment["operation_id"]
+                or row["committed_version"] != deployment["version"]):
+            raise RegistryConflict("Host deployment has not been committed")
+        db.execute("UPDATE host_deployments SET gate_closed=0 WHERE source_id=?", (source_id,))
+        return dict(owned(db, source_id))

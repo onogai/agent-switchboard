@@ -117,6 +117,9 @@ class OperationStore:
         if type(enabled) is not bool:
             raise OperationError("Expected boolean activation intent")
         with self.write() as db:
+            if enabled and not self._active(db) and db.execute(
+                    "SELECT 1 FROM operations WHERE status='running'").fetchone():
+                raise OperationError("Wait for interrupted work to finish before enabling")
             db.execute("UPDATE runtime SET enabled=? WHERE id=1", (enabled,))
             if not enabled:
                 # A queued approval is not permission to resume after re-enable.

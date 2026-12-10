@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 from contextlib import closing
 from pathlib import Path
 
-from .access import _EXECUTABLE_JOINS, _APPROVAL_FILTER, _EXECUTABLE_FILTER
+from .access import _EXECUTABLE_JOINS, _APPROVAL_FILTER, _PRESENT_FILTER, _EXECUTABLE_FILTER
+from .host_deployments import SCHEMA as HOST_DEPLOYMENTS_SCHEMA
 from .registry_errors import RegistryError, RegistryAccessDenied
 from .upstream_auth import UpstreamCredentialError, decrypt_token, encrypt_token
 from .secret_store import load_oauth
@@ -139,6 +140,7 @@ class RegistryStorage:
                     icon TEXT
                 );
             """)
+            db.execute(HOST_DEPLOYMENTS_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT INTO profiles(id,label,enabled) "
                        "VALUES('interactive','Interactive',1)")
@@ -160,7 +162,7 @@ class RegistryStorage:
 
     @staticmethod
     def _schema_state(db):
-        """Recognize only the R1.1 and R1.2 schema boundary."""
+        """Recognize supported retained Registry schema boundaries."""
         tools = {row["name"] for row in db.execute("PRAGMA table_info(tools)")}
         sources = {row["name"] for row in db.execute("PRAGMA table_info(sources)")}
         calls = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_calls'").fetchone()
@@ -169,17 +171,18 @@ class RegistryStorage:
         if calls and tools == old_tools and sources == old_sources:
             return "legacy"
         if not calls and tools == old_tools | {"present"} and sources == old_sources | {"trusted"}:
-            return "current"
+            return ("current" if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                            "AND name='host_deployments'").fetchone() else "pre-host")
         raise RegistryError("Unsupported Gateway registry schema; inspect retained state")
 
-    def _validate_db(self, db, *, legacy=False):
+    def _validate_db(self, db, *, legacy=False, pre_host=False):
         if [tuple(row) for row in db.execute("PRAGMA quick_check")] != [("ok",)]:
             raise RegistryError("Gateway registry integrity check failed")
         # Compile the critical dispatch query against the retained schema,
         # including empty catalogs. Do not maintain a second full schema.
         db.execute("SELECT t.id,t.public_name,t.input_schema,t.output_schema,t.fixed_args,"
                    "t.upstream_name,t.observed,s.id,s.url,s.auth_type,s.auth_secret,p.id"
-                   + _EXECUTABLE_JOINS + " WHERE " + (_APPROVAL_FILTER if legacy else _EXECUTABLE_FILTER) + " LIMIT 0")
+                   + _EXECUTABLE_JOINS + " WHERE " + (_APPROVAL_FILTER if legacy else _PRESENT_FILTER if pre_host else _EXECUTABLE_FILTER) + " LIMIT 0")
         db.execute("SELECT id,refresh_requested,catalog_revision,revision" + ("" if legacy else ",trusted") + " FROM sources LIMIT 0")
         db.execute("SELECT id,label,enabled,public_oauth_enabled,private_token_enabled,"
                    "private_token_ciphertext,private_token_digest FROM profiles LIMIT 0")
@@ -189,6 +192,9 @@ class RegistryStorage:
         db.execute("SELECT id,policy FROM ingress_policy LIMIT 0")
         if legacy:
             self.activity_log.validate_schema(db)
+        elif not pre_host:
+            db.execute("SELECT source_id,port,http_path,gate_closed,generation,operation_id,candidate_version,"
+                       "committed_generation,committed_version,committed_operation FROM host_deployments LIMIT 0")
         system = db.execute("SELECT kind,auth_type,auth_secret FROM sources "
                             "WHERE id='switchboard'").fetchone()
         if system is None or tuple(system) != ("control", "none", None):
@@ -219,7 +225,7 @@ class RegistryStorage:
             with closing(self.connect()) as db, db:
                 db.execute("BEGIN")
                 if self._schema_state(db) != "current":
-                    raise RegistryError("R1.1 Registry requires explicit install/up upgrade")
+                    raise RegistryError("Retained Registry requires explicit install/up upgrade")
                 self._validate_db(db)
             self.activity_log.validate()
         except (sqlite3.Error, IndexError, TypeError, UpstreamCredentialError, RegistryAccessDenied):
@@ -230,14 +236,15 @@ class RegistryStorage:
         try:
             with closing(self.connect()) as db, db:
                 db.execute("BEGIN")
-                legacy = self._schema_state(db) == "legacy"
-                self._validate_db(db, legacy=legacy)
+                state = self._schema_state(db)
+                legacy = state == "legacy"
+                self._validate_db(db, legacy=legacy, pre_host=state == "pre-host")
             if legacy:
                 if self.activity_log.path.exists() or self.activity_log.path.is_symlink():
                     self.activity_log.validate(empty=True)
             else:
                 self.activity_log.validate()
-            return legacy
+            return state != "current"
         except (sqlite3.Error, IndexError, TypeError, UpstreamCredentialError, RegistryAccessDenied):
             raise RegistryError("Gateway registry or encrypted credential validation failed") from None
 
@@ -247,15 +254,21 @@ class RegistryStorage:
             return
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            if self._schema_state(db) != "legacy":
+            state = self._schema_state(db)
+            if state not in ("legacy", "pre-host"):
                 raise RegistryError("Registry schema changed during upgrade")
-            self._validate_db(db, legacy=True)
-            if not (self.activity_log.path.exists() or self.activity_log.path.is_symlink()):
-                self.activity_log.provision()
-            self.activity_log.validate(empty=True)
-            db.execute("ALTER TABLE tools ADD COLUMN present INTEGER NOT NULL DEFAULT 1 CHECK(present IN (0,1))")
-            db.execute("ALTER TABLE sources ADD COLUMN trusted INTEGER CHECK(trusted IN (0,1))")
-            db.execute("DROP TABLE tool_calls")
+            self._validate_db(db, legacy=state == "legacy", pre_host=state == "pre-host")
+            if state == "legacy":
+                if not (self.activity_log.path.exists() or self.activity_log.path.is_symlink()):
+                    self.activity_log.provision()
+                self.activity_log.validate(empty=True)
+                db.execute("ALTER TABLE tools ADD COLUMN present INTEGER NOT NULL DEFAULT 1 CHECK(present IN (0,1))")
+                db.execute("ALTER TABLE sources ADD COLUMN trusted INTEGER CHECK(trusted IN (0,1))")
+                db.execute("DROP TABLE tool_calls")
+            # A legacy test/retained database can already contain the empty
+            # extension table; do not overwrite any existing deployment data.
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='host_deployments'").fetchone():
+                db.execute(HOST_DEPLOYMENTS_SCHEMA)
             self._validate_db(db)
         self.validate()
 

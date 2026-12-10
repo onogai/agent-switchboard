@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from fastmcp import FastMCP
 
-from . import rest_adapter, catalog, tool_management, discovery, dispatch
+from . import rest_adapter, catalog, tool_management, discovery, dispatch, host_deployments
 from .catalog import RegistryProvider
 from .source_policy import CATALOG_PREFIX
 from .addon_icon import validate_icon_data_uri
@@ -303,6 +303,8 @@ class Registry:
             raise RegistryError(str(exc)) from exc
         with (self._connect() if _db is None else nullcontext(_db)) as db:
             row = db.execute("SELECT kind,url FROM sources WHERE id=?", (source_id,)).fetchone()
+            if host_deployments.owned(db, source_id) is not None:
+                raise RegistryConflict("Host-owned source cannot be registered as an add-on")
             if row is None or row["kind"] != "http" or row["url"] != mcp_url:
                 raise RegistryError("Managed add-on MCP source mismatch")
             db.execute(
@@ -520,6 +522,11 @@ class Registry:
             if _db is None:
                 db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
+            if host_deployments.owned(db, source_id) is not None and (
+                    (url is not None and url != row["url"]) or auth_type not in (None, "none")
+                    or bearer_token is not None or (trusted is not _UNSET and trusted is not False)
+                    or _preserve_approval):
+                raise RegistryConflict("Host-owned source endpoint, trust and credentials are managed by Host deployment")
             if source_id in {"local", "switchboard"} and label is not None:
                 raise RegistryError("Built-in upstreams cannot be renamed")
             before = self._public_source(row) if row else None
@@ -645,6 +652,8 @@ class Registry:
             row = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
             if row is None:
                 raise RegistryError("Unknown upstream")
+            if host_deployments.owned(db, source_id) is not None:
+                raise RegistryConflict("Host-owned source cannot be deleted; uninstall the installation")
             if row["kind"] not in ("http", "http-get") or source_id in {"local", "switchboard"}:
                 raise RegistryError("Built-in upstreams cannot be deleted")
             if row["revision"] != expected_revision:
@@ -699,6 +708,8 @@ class Registry:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
+            if host_deployments.owned(db, source_id) is not None:
+                raise RegistryConflict("Host-owned source cannot be rebound")
             if current is None or current["kind"] != "http":
                 raise RegistryError("Only an existing HTTP source can be rebound")
             if current["url"] != old_url:
@@ -774,7 +785,9 @@ class Registry:
 
     def _refresh_sources(self, source_ids):
         with closing(self._connect()) as db:
-            return [dict(row) for row in db.execute("SELECT * FROM sources WHERE enabled=1")
+            return [dict(row) for row in db.execute("SELECT s.* FROM sources s WHERE enabled=1 "
+                                                   "AND NOT EXISTS (SELECT 1 FROM host_deployments hd "
+                                                   "WHERE hd.source_id=s.id AND hd.gate_closed=1)")
                     if source_ids is None or row["id"] in source_ids]
 
     async def refresh(self, source_ids: set[str] | None = None):
@@ -786,9 +799,9 @@ class Registry:
             source, control=self.control, upstream_transport=self._upstream_transport,
             record_health=self._record_health, store_discovery=self._store_discovery)
 
-    def _store_discovery(self, source, tools, *, upstream_instructions=discovery.UNSET):
+    def _store_discovery(self, source, tools, *, upstream_instructions=discovery.UNSET, deployment=None):
         return discovery.store_discovery(self._connect, source, tools,
-                                         upstream_instructions=upstream_instructions)
+                                         upstream_instructions=upstream_instructions, deployment=deployment)
 
     def executable_profiles(self, tool_id):
         """Return enabled profiles that may execute this tool (not a health probe)."""

@@ -70,6 +70,8 @@ class HostOperationTests(unittest.TestCase):
         self.store.set_runtime(False)
         self.assertEqual(self.store.get(queued["id"])["status"], "cancelled")
         self.assertEqual(self.store.running()["id"], first["id"])
+        with self.assertRaises(OperationError):
+            self.store.set_runtime(True)
         self.store.finish(first["id"], committed=False, outcome="cancelled preparation")
         self.store.set_runtime(True)
         self.assertEqual(self.prepare()["expected_revision"], 0)
