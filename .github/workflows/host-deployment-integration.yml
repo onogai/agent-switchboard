@@ -50,6 +50,7 @@ jobs:
           docker compose version
           test -z "$(docker ps -aq)"
           test -z "$(docker volume ls -q)"
+          sudo -n iptables -S FORWARD
           sudo -n iptables -S DOCKER-USER
           test "$(sysctl -n net.bridge.bridge-nf-call-iptables)" = 1
       - name: Resolve exact pinned Host source revision
@@ -75,6 +76,11 @@ jobs:
           test "$(git -C "$checkout" rev-parse HEAD)" = "$HOST_REVISION"
           python3 scripts/check-host-recipe-plan.py "$checkout"
           python3 tests/integration/host_deployment.py --host-checkout "$checkout"
+      - name: Diagnose firewall topology
+        if: failure()
+        run: |
+          sudo -n iptables -S FORWARD
+          sudo -n iptables -S DOCKER-USER
       - name: Verify cleanup
         if: always()
         run: |
