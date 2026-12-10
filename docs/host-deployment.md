@@ -131,3 +131,19 @@ containing the pinned private Host source. It must not be run automatically
 on the home runner from public PR code. Run from the trusted branch checkout
 with the documented explicit opt-in. The reboot acceptance still requires
 external VM stop/start and independent verification of the retained state.
+
+Local run (in a dedicated disposable Linux VM, from the trusted Core branch):
+
+```sh
+SWITCHBOARD_TEST_HOST_DEPLOYMENT_DOCKER=1 python3 tests/integration/host_deployment.py \\
+  --host-checkout /absolute/path/to/agent-switchboard-mcp-host
+```
+
+Add `--restart-docker` only in that dedicated VM to exercise daemon restart
+and both physical intents. This test provisions the real pinned image and
+Core/Manager, uses local digest approval and real private Gateway MCP calls,
+checks state/grants across update and physical restart, and cleans up the
+owned disposable project. Its fixture preparation is intentionally pre-seeded;
+it is not evidence of live third-party recipe builds. Full VM reboot must be
+orchestrated externally, and resource/cutover/rollback measurements remain
+separate acceptance work.
