@@ -142,6 +142,23 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get(op["id"])["status"], "succeeded")
         self.assertTrue(self.granted())
 
+    async def test_known_incompatible_migration_blocks_rollback(self):
+        old = await self.initial()
+        self.store.put_recipe("example", {"commit": "b"*40, "command": ["server"],
+                                          "migration_warning": "Irreversible schema migration"})
+        op = self.approved("update")
+        with patch.object(hd, "commit_candidate", side_effect=RuntimeError("commit failed")):
+            await self.e.execute(op)
+        self.assertTrue(self.state()["gate_closed"])
+        self.assertEqual(self.state()["committed_version"], old["id"])
+        self.assertEqual(self.backend.rows["example"]["version"], op["id"])
+        self.assertEqual(self.backend.rows["example"]["process"]["status"], "stopped")
+        self.assertTrue(self.store.installation("example")["enabled"])
+        self.assertIn("automatic rollback prohibited", self.store.get(op["id"])["outcome"])
+        with self.assertRaisesRegex(RuntimeError, "automatic rollback prohibited"):
+            await self.e.verify_committed("example")
+        self.assertFalse(self.granted())
+
     async def test_failed_rollback_remains_gated(self):
         old = await self.initial()
         op = self.approved("update")

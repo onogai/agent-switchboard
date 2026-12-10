@@ -225,7 +225,18 @@ class HostExecutor:
 
         # Do not start a physically stopped or intentionally passive runtime.
         async with asyncio.timeout(self.readiness):
-            status, _ = await self._row(target)
+            status, row = await self._row(target)
+            pending = state["operation_id"]
+            if pending is not None and pending != state["committed_operation"]:
+                operation = await asyncio.to_thread(self.store.get, pending)
+                recipe = operation["snapshot"]["recipe"] or {}
+                if recipe.get("migration_warning") and operation["phase"] != "draining":
+                    # Candidate may have modified persistent state irreversibly.
+                    # Stop it, preserve trusted activation intent and block.
+                    if row is not None and row.get("installed") and row.get("enabled"):
+                        await self.backend.request("/lifecycle", {"id": target, "action": "stop"})
+                    raise HostError("Known incompatible state migration; automatic rollback prohibited. "
+                                    "Inspect persistent data before a reviewed recovery")
             active = await self.store_active()
             individual = (await asyncio.to_thread(self.store.installation, target))["enabled"] == 1
             if not active and status["runtime"].get("enabled") is True:
