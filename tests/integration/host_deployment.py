@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from installer import install_cli as core, host_deployment as host, host_firewall as fw, host_container as containers
 from installer.host_contract import GATEWAY, HOST_SERVICE, HOST_IP, NETWORK, PEERS
-from host_firewall import cleanup_firewall, connect, require
+from host_firewall import SERVER, cleanup_firewall, connect, require, wait_listening
 
 FIXTURE = """
 import os
@@ -213,7 +214,10 @@ def logical_lifecycle():
     print("PASS: individual stop/start/restart, deferred update and global activation intent", flush=True)
 
     old = manage("inspect-installation", target)
+    started = time.monotonic()
     failed = request_version(target, "v4", "http", "update", expected="failed", broken=True)
+    print("MEASURE: " + json.dumps({"scenario": "failed update through verified rollback",
+          "seconds": round(time.monotonic() - started, 3)}), flush=True)
     require("previous deployment restored and verified" in failed["outcome"],
             "Candidate failure did not verify rollback: " + str(failed["outcome"]))
     restored = manage("inspect-installation", target)
@@ -470,34 +474,63 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp.client.transports import StreamableHttpTransport
 from gateway.registry import Registry
+from gateway.host_operations import OperationStore
+from gateway.host_deployments import get_deployment
 
 async def main():
-    headers = {"Authorization": "Bearer " + Registry().private_profile_token("unattended")}
-    name = sys.argv[1] + "_increment"
+    registry = Registry()
+    store = OperationStore.for_registry(registry)
+    target = sys.argv[1]
+    headers = {"Authorization": "Bearer " + registry.private_profile_token("unattended")}
+    name = target + "_increment"
     samples = []
+    first_new = None
+
+    def observe():
+        op = store.running_operation()
+        phase = op["phase"] if op and op["target"] == target else "idle"
+        row = get_deployment(registry._connect, target)
+        return {"phase": phase, "gate": bool(row["gate_closed"]),
+                "generation": row["generation"], "committed": row["committed_version"]}
+
     async with Client(StreamableHttpTransport("http://127.0.0.1:8767/mcp", headers=headers), timeout=10) as client:
         deadline = time.monotonic() + 240
         while time.monotonic() < deadline:
+            before = observe()
             start = time.monotonic()
+            error = None
             try:
                 result = await client.call_tool(name, {})
                 version = result.content[0].text.split(":")[0]
-            except ToolError:
-                version = "gated"
+            except ToolError as exc:
+                error = str(exc).lower()
+                version = None
             end = time.monotonic()
-            samples.append([start, end, version])
+            after = observe()
+            if error is not None:
+                crossed_gate = (before["gate"] or after["gate"]
+                                or before["generation"] != after["generation"])
+                denied = any(message in error for message in (
+                    "unknown tool", "not found", "unavailable for this access profile",
+                    "tool is not available"))
+                if not crossed_gate or not denied:
+                    raise RuntimeError("Unexpected call failure during cutover: " + error[:300])
+                version = "gated"
+            samples.append({"start": start, "end": end, "result": version,
+                            "before": before, "after": after})
             if len(samples) == 1:
                 assert version == "v1"
                 print("READY", flush=True)
-            if version == "v2":
+            if version == "v2" and first_new is None:
+                first_new = end
+            if first_new is not None and end - first_new >= 2:
                 print(json.dumps(samples), flush=True)
                 return
             await asyncio.sleep(.2)
-    raise RuntimeError("Probe never observed committed candidate")
+    raise RuntimeError("Probe never observed a stable committed candidate")
 
 asyncio.run(main())
 """
-
 
 def measure_cutover():
     target = "perf"
@@ -519,24 +552,46 @@ def measure_cutover():
             if probe.poll() is None:
                 probe.kill()
                 probe.communicate()
-    old = [x for x in samples if x[2] == "v1"]
-    gated = [x for x in samples if x[2] == "gated"]
-    new = samples[-1]
-    require(len(old) >= 2 and new[2] == "v2", "No live predecessor during update")
-    require(all(x[2] in ("v1", "gated", "v2") for x in samples), "Unexpected candidate result")
-    require(all(x[2] != "v1" for x in samples[samples.index(old[-1])+1:]), "Old version returned after switch")
+    old = [x for x in samples if x["result"] == "v1"]
+    gated = [x for x in samples if x["result"] == "gated"]
+    new = next(x for x in samples if x["result"] == "v2")
+    preparation = [x for x in samples if x["before"]["phase"] == "preparing"
+                   and x["after"]["phase"] == "preparing"
+                   and not x["before"]["gate"] and not x["after"]["gate"]]
+    require(preparation and all(x["result"] == "v1" for x in preparation),
+            "Old version was not continuously available during observed preparation")
+    require(len(old) >= 2, "No live predecessor during update")
+    require(all(x["result"] in ("v1", "gated", "v2") for x in samples), "Unexpected candidate result")
+    require(all(x["result"] == "v2" for x in samples[samples.index(new):]),
+            "Old version or unavailable tool returned after committed switch")
+    require(new["after"]["committed"] == manage("inspect-installation", target)["deployment"]["committed_version"]
+            and not new["after"]["gate"], "Candidate result did not match committed open gate")
     print("MEASURE: " + json.dumps({"scenario": "successful cutover",
           "update_seconds": round(elapsed, 3), "old_successes": len(old),
-          "gated_calls": len(gated), "last_old_to_first_new_seconds": round(new[1]-old[-1][1], 3),
-          "probe_interval_seconds": .2}), flush=True)
+          "preparation_successes": len(preparation), "gated_calls": len(gated),
+          "last_old_to_first_new_seconds": round(new["end"]-old[-1]["end"], 3),
+          "probe_interval_seconds": .2, "samples": samples}), flush=True)
     print("PASS: real calls during Git preparation and unchanged-contract cutover", flush=True)
 
 
-THIRD_PARTY_CALL = """
-import asyncio, json, sys
+THIRD_PARTY_CALL = r"""
+import asyncio, json, re, sys
 from fastmcp import Client
+from fastmcp.exceptions import ToolError
 from fastmcp.client.transports import StreamableHttpTransport
 from gateway.registry import Registry
+
+def safe_error(value):
+    # Public provider fixtures have no user credentials. Still suppress URLs,
+    # credential-like fields, long token-like strings and control characters.
+    if isinstance(value, dict):
+        value = " ".join(str(value[k]) for k in ("code", "status", "message", "detail") if k in value)
+    value = str(value)[:4096]
+    value = re.sub(r"https?://\S+", "[URL]", value, flags=re.I)
+    value = re.sub(r"(?i)\b(?:authorization|token|api[_-]?key|password|cookie|secret)\b\s*[:=]\s*\S+", "[credential]", value)
+    value = re.sub(r"(?i)\bbearer\s+\S+", "[credential]", value)
+    value = re.sub(r"[A-Za-z0-9_=-]{32,}", "[token]", value)
+    return " ".join(value.split())[:300] or "no safe detail"
 
 async def main():
     target, tool, args = sys.argv[1:]
@@ -544,7 +599,13 @@ async def main():
     registry.set_tool(target + "/" + tool, {"review":True, "grants":["unattended"]})
     headers = {"Authorization": "Bearer " + registry.private_profile_token("unattended")}
     async with Client(StreamableHttpTransport("http://127.0.0.1:8767/mcp", headers=headers), timeout=60) as client:
-        result = await client.call_tool(target + "_" + tool, json.loads(args))
+        try:
+            result = await client.call_tool(target + "_" + tool, json.loads(args))
+        except ToolError as exc:
+            raise RuntimeError("Provider MCP error: " + safe_error(exc)) from None
+        structured = getattr(result, "structured_content", None)
+        if isinstance(structured, dict) and structured.get("error"):
+            raise RuntimeError("Provider returned structured error: " + safe_error(structured["error"]))
         assert result.content, "Empty tool response"
         for item in result.content:
             if not hasattr(item, "text"):
@@ -553,10 +614,10 @@ async def main():
                 value = json.loads(item.text)
             except ValueError:
                 if item.text.lower().startswith("error"):
-                    raise RuntimeError("Provider returned error")
+                    raise RuntimeError("Provider returned error: " + safe_error(item.text))
             else:
                 if isinstance(value, dict) and value.get("error"):
-                    raise RuntimeError("Provider returned structured error")
+                    raise RuntimeError("Provider returned structured error: " + safe_error(value["error"]))
         print("PASS: representative Gateway tool call " + target + "/" + tool)
 
 asyncio.run(main())
@@ -606,7 +667,7 @@ def third_party_recipes(checkout):
     require(not failures, "Third-party compatibility failures: " + "; ".join(failures))
 
 
-def network_checks():
+def network_checks(*, extended=False):
     row = containers.owned(core.STATE)[HOST_SERVICE]
     containers.verify_container(row, containers.image(), core.STATE, running=True)
     fw.verify()
@@ -615,9 +676,45 @@ def network_checks():
         connect(peer, HOST_IP, 8099, True)
         connect(row["Id"], addr, 8766 if service == "mcp" else 8768, False)
     connect(row["Id"], PEERS["mcp"], 8767, False)
+    for scope in ("all", "default"):
+        require(command("docker", "exec", row["Id"], "cat",
+                        "/proc/sys/net/ipv6/conf/" + scope + "/disable_ipv6").stdout.strip() == "1",
+                "IPv6 enabled in actual Host image")
+    if extended:
+        private_network_checks(row["Id"])
     command("docker", "exec", row["Id"], "python", "-c",
             "import urllib.request; assert urllib.request.urlopen('https://example.com',timeout=12).status==200")
     print("PASS: actual Host image isolation, trusted inbound and public HTTPS", flush=True)
+
+
+def private_network_checks(host_id):
+    """Use actual Host as source; all denied destinations have live listeners."""
+    network = "sb-host-deployment-private-probe"
+    private = "sb-host-deployment-private-probe"
+    with socket.socket() as listener:
+        listener.bind(("0.0.0.0", 0))
+        listener.listen()
+        local_port = listener.getsockname()[1]
+        try:
+            command("docker", "network", "create", network)
+            command("docker", "run", "-d", "--name", private, "--network", network,
+                    "--publish", "0.0.0.0::8766", "--entrypoint", "python",
+                    containers.image()["Id"], "-c", SERVER)
+            row = containers.inspect("container", private)
+            address = row["NetworkSettings"]["Networks"][network]["IPAddress"]
+            published = int(row["NetworkSettings"]["Ports"]["8766/tcp"][0]["HostPort"])
+            wait_listening(private, "127.0.0.1", 8766)
+            for endpoint in ((address, 8766), ("127.0.0.1", published), (GATEWAY, local_port)):
+                with socket.create_connection(endpoint, timeout=3):
+                    pass
+            connect(host_id, address, 8766, False)
+            connect(host_id, GATEWAY, published, False)
+            connect(host_id, GATEWAY, local_port, False)
+            connect(private, HOST_IP, 8099, False)
+        finally:
+            command("docker", "rm", "-f", private, check=False)
+            command("docker", "network", "rm", network, check=False)
+    print("PASS: actual Host image denied private, host-local and published endpoints", flush=True)
 
 
 def physical_stop():
@@ -630,6 +727,32 @@ def physical_start():
     with host.lifecycle_lock(core.STATE):
         host.set_desired(core.STATE, True)
         require(host.reconcile(core.STATE, core.run)["observed"] == "running", "Physical start failed")
+
+
+def check_fail_closed_start():
+    # The actual Host is stopped here. Remove an owned jump only on the
+    # disposable daemon, then simulate lack of firewall write privilege.
+    from unittest.mock import patch
+    fw.iptables("-D", "FORWARD", *fw._jump(fw.FORWARD_CHAIN))
+    try:
+        try:
+            fw.verify()
+        except fw.InstallError:
+            pass
+        else:
+            raise AssertionError("Missing enforcement was accepted")
+        with patch.object(fw, "apply", side_effect=fw.InstallError("fixture: firewall privilege unavailable")):
+            try:
+                physical_start()
+            except fw.InstallError:
+                pass
+            else:
+                raise AssertionError("Host start accepted unavailable enforcement")
+        require(not containers.owned(core.STATE)[HOST_SERVICE]["State"]["Running"],
+                "Host started without verified enforcement")
+    finally:
+        fw.apply()
+    print("PASS: missing rules detected and actual Host start refused on simulated privilege failure", flush=True)
 
 
 def wait_gate(target):
@@ -670,7 +793,7 @@ def main():
             require(host.status(core.STATE)["observed"] == "running", "Pinned Host not started")
             passive = runtime("passive")
             require(not passive["activation_requested"], "Fresh Host must be passive")
-            network_checks()
+            network_checks(extended=not args.third_party_only)
             if not args.third_party_only:
                 resource_sample("fresh passive")
             manage("lifecycle", "enable")
@@ -693,6 +816,7 @@ def main():
             core.start_services()
             require(host.status(core.STATE)["observed"] == "stopped", "Reconciliation ignored stop intent")
             require(manage("runtime-status")["activation_requested"], "Physical stop altered runtime intent")
+            check_fail_closed_start()
             physical_start()
             runtime("active")
             wait_gate("httpfixture")
