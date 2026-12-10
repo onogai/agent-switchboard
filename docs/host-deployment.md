@@ -184,5 +184,12 @@ owned disposable project.
 - Test-only worker exits inside the real SQLite commit transaction and after
   commit before gate opening; normal Gateway startup restores the authoritative
   version without rebuilding it.
-- Third-party compatibility, VM reboot and resource measurements remain separate
-  acceptance work.
+- Live Manager HTTP PIN/CSRF/digest approval and a Chromium approval test
+  (CI uses a disposable browser container).
+- Real Git update call probes report elapsed update time and last-old to
+  first-new interval; Docker stats report three samples for each runtime mode.
+- Dedicated CI exercises Docker daemon restart with active and stopped intents.
+- Separate third-party compatibility workflow installs the pinned Coches,
+  YouTube and Maverick recipes and calls one representative read-only tool each.
+  External provider failures are reported separately from the deterministic suite.
+- Full VM reboot remains an external two-boot test; see the reboot runbook.

@@ -376,6 +376,194 @@ def crash_recovery():
     call_tool("gitstdio", "v1:3")
 
 
+def manager_acceptance():
+    from core_acceptance import HTTP, PIN1
+    api = "/admin/api/host"
+    client = HTTP()
+    client.session(False)
+    recipe = {"repository": GIT_FIXTURE_REPO, "commit": GIT_FIXTURE_V1,
+              "recipe": "python-requirements", "transport": "http",
+              "command": ["python", "${APP_DIR}/mcp_fixture.py"],
+              "env": {"FIXTURE_TRANSPORT": "streamable-http"}}
+    client.request(api + "/recipes/uifixture", method="PUT", data=recipe)
+    op = client.request(api + "/operations", 201, method="POST",
+                        data={"action": "install", "target": "uifixture", "recipe_id": "uifixture"})
+    decision = api + "/operations/" + op["id"] + "/decision"
+    body = {"digest": op["digest"], "approve": True}
+    client.request(decision, 403, method="POST", data=body)
+    require(manage("inspect", op["id"])["status"] == "pending", "PIN-off decision changed request")
+    client.pin({"new_pin": PIN1})
+    client.login(PIN1)
+    client.request(decision, 400, method="POST", data=body, csrf=False)
+    client.request(decision, 400, method="POST", data=body, origin="http://other.test")
+    client.request(decision, 400, method="POST", data={**body, "digest": "wrong"})
+    HTTP().request(decision, 401, method="POST", data=body)
+    # The browser performs the actual human approval against the running UI.
+    if os.environ.get("SWITCHBOARD_TEST_HOST_BROWSER") == "1":
+        script = Path(__file__).with_name("host_browser.py").resolve()
+        subprocess.run(["docker", "run", "--rm", "--network", "host", "--shm-size=256m",
+                        "--mount", f"type=bind,src={script},dst=/fixture.py,readonly",
+                        "mcr.microsoft.com/playwright/python:v1.56.1-noble",
+                        "sh", "-ec", "pip install --disable-pip-version-check --quiet playwright==1.56.1; "
+                        "python /fixture.py \"$@\"", "browser", PIN1, op["id"], op["digest"], GIT_FIXTURE_V1],
+                       check=True, timeout=360)
+    else:
+        client.request(decision, method="POST", data=body)
+        print("INFO: Manager HTTP approval only; browser scenario not enabled", flush=True)
+    approved = wait_operation(op["id"], seconds=240)
+    require(approved["decided_by"] == "manager-pin", "Wrong approval actor")
+    require(approved["snapshot"] == op["snapshot"], "Manager changed reviewed snapshot")
+    client.request(decision, 400, method="POST", data=body)
+    grant("uifixture")
+    call_tool("uifixture", "v1:1")
+    client.pin({"current_pin": PIN1, "new_pin": None, "confirm": True})
+    print("PASS: live Manager immutable PIN approval, CSRF, digest and actual installation", flush=True)
+
+
+def resource_sample(label):
+    ids = [container(service) for service in ("mcp", "infrastructure_admin", HOST_SERVICE)]
+    samples = []
+    for _ in range(3):
+        data = command("docker", "stats", "--no-stream", "--format", "{{json .}}", *ids).stdout
+        samples.append([{"name": row["Name"], "cpu": row["CPUPerc"], "memory": row["MemUsage"]}
+                        for line in data.splitlines() if (row := json.loads(line))])
+    print("MEASURE: " + json.dumps({"phase": label, "docker_stats": samples}), flush=True)
+
+
+PROBE = """
+import asyncio, json, sys, time
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
+from fastmcp.client.transports import StreamableHttpTransport
+from gateway.registry import Registry
+
+async def main():
+    headers = {"Authorization": "Bearer " + Registry().private_profile_token("unattended")}
+    name = sys.argv[1] + "_increment"
+    samples = []
+    async with Client(StreamableHttpTransport("http://127.0.0.1:8767/mcp", headers=headers), timeout=10) as client:
+        deadline = time.monotonic() + 240
+        while time.monotonic() < deadline:
+            start = time.monotonic()
+            try:
+                result = await client.call_tool(name, {})
+                version = result.content[0].text.split(":")[0]
+            except ToolError:
+                version = "gated"
+            end = time.monotonic()
+            samples.append([start, end, version])
+            if len(samples) == 1:
+                assert version == "v1"
+                print("READY", flush=True)
+            if version == "v2":
+                print(json.dumps(samples), flush=True)
+                return
+            await asyncio.sleep(.2)
+    raise RuntimeError("Probe never observed committed candidate")
+
+asyncio.run(main())
+"""
+
+
+def measure_cutover():
+    target = "perf"
+    git_version(target, GIT_FIXTURE_V1, "http", "install")
+    grant(target)
+    with subprocess.Popen(["docker", "exec", container("mcp"), "python", "-c", PROBE, target],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as probe:
+        try:
+            import select
+            require(bool(select.select([probe.stdout], [], [], 30)[0]), "Cutover probe did not start")
+            require(probe.stdout.readline().strip() == "READY", "Cutover probe failed")
+            started = time.monotonic()
+            git_version(target, GIT_FIXTURE_V2, "http", "update")
+            elapsed = time.monotonic() - started
+            out, err = probe.communicate(timeout=30)
+            require(probe.returncode == 0, "Cutover probe failed: " + err[-500:])
+            samples = json.loads(out.strip().splitlines()[-1])
+        finally:
+            if probe.poll() is None:
+                probe.kill()
+                probe.communicate()
+    old = [x for x in samples if x[2] == "v1"]
+    gated = [x for x in samples if x[2] == "gated"]
+    new = samples[-1]
+    require(len(old) >= 2 and new[2] == "v2", "No live predecessor during update")
+    require(all(x[2] in ("v1", "gated", "v2") for x in samples), "Unexpected candidate result")
+    require(all(x[2] != "v1" for x in samples[samples.index(old[-1])+1:]), "Old version returned after switch")
+    print("MEASURE: " + json.dumps({"scenario": "successful cutover",
+          "update_seconds": round(elapsed, 3), "old_successes": len(old),
+          "gated_calls": len(gated), "last_old_to_first_new_seconds": round(new[1]-old[-1][1], 3),
+          "probe_interval_seconds": .2}), flush=True)
+    print("PASS: real calls during Git preparation and unchanged-contract cutover", flush=True)
+
+
+THIRD_PARTY_CALL = """
+import asyncio, json, sys
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+from gateway.registry import Registry
+
+async def main():
+    target, tool, args = sys.argv[1:]
+    registry = Registry()
+    registry.set_tool(target + "/" + tool, {"review":True, "grants":["unattended"]})
+    headers = {"Authorization": "Bearer " + registry.private_profile_token("unattended")}
+    async with Client(StreamableHttpTransport("http://127.0.0.1:8767/mcp", headers=headers), timeout=60) as client:
+        result = await client.call_tool(target + "_" + tool, json.loads(args))
+        assert result.content, "Empty tool response"
+        for item in result.content:
+            if not hasattr(item, "text"):
+                continue
+            try:
+                value = json.loads(item.text)
+            except ValueError:
+                if item.text.lower().startswith("error"):
+                    raise RuntimeError("Provider returned error")
+            else:
+                if isinstance(value, dict) and value.get("error"):
+                    raise RuntimeError("Provider returned structured error")
+        print("PASS: representative Gateway tool call " + target + "/" + tool)
+
+asyncio.run(main())
+"""
+
+
+def third_party_recipes(checkout):
+    failures = []
+    for name, tool, arguments in (
+        ("cochescommunity", "get_brands", {}),
+        ("youtube", "ytdlp_get_video_metadata_summary", {"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}),
+        ("finance", "portfolio_watchlist_list", {}),
+    ):
+        installed = False
+        stage = "install/discovery"
+        try:
+            recipe = json.loads((checkout / "recipes" / (name + ".json")).read_text())
+            target = recipe.pop("id")
+            manage("recipe-put", target, body=recipe)
+            request = manage("request", "install", target, "--recipe", target)
+            manage("approve", request["id"], "--digest", request["digest"])
+            wait_operation(request["id"], seconds=900)
+            installed = True
+            require(wait_gate(target)["commit"] == recipe["commit"], "Wrong third-party revision")
+            print("PASS: third-party install and discovery " + target, flush=True)
+            stage = "representative call"
+            result = command("docker", "exec", container("mcp"), "python", "-c",
+                             THIRD_PARTY_CALL, target, tool, json.dumps(arguments), check=False)
+            require(result.returncode == 0, "Provider call failed: " + result.stderr[-700:])
+            print(result.stdout.strip(), flush=True)
+        except Exception as exc:
+            failures.append(name + " " + stage + ": " + str(exc)[:900])
+            print("FAIL: " + failures[-1], flush=True)
+        finally:
+            if installed:
+                request = manage("request", "uninstall", target)
+                manage("approve", request["id"], "--digest", request["digest"])
+                wait_operation(request["id"])
+    require(not failures, "Third-party compatibility failures: " + "; ".join(failures))
+
+
 def network_checks():
     row = containers.owned(core.STATE)[HOST_SERVICE]
     containers.verify_container(row, containers.image(), core.STATE, running=True)
@@ -420,6 +608,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host-checkout", required=True, type=Path)
     parser.add_argument("--restart-docker", action="store_true")
+    parser.add_argument("--third-party-only", action="store_true")
     args = parser.parse_args()
     require(os.environ.get("SWITCHBOARD_TEST_HOST_DEPLOYMENT_DOCKER") == "1",
             "Explicit disposable daemon opt-in required")
@@ -440,8 +629,14 @@ def main():
             passive = runtime("passive")
             require(not passive["activation_requested"], "Fresh Host must be passive")
             network_checks()
+            if not args.third_party_only:
+                resource_sample("fresh passive")
             manage("lifecycle", "enable")
             runtime("active")
+            if args.third_party_only:
+                third_party_recipes(args.host_checkout)
+                return
+            resource_sample("active empty")
             for target, transport in (("httpfixture", "http"), ("stdiofixture", "stdio")):
                 request_version(target, "v1", transport, "install")
                 grant(target)
@@ -466,16 +661,29 @@ def main():
             logical_lifecycle()
             git_installation()
             crash_recovery()
+            manager_acceptance()
+            measure_cutover()
+            resource_sample("active installed")
+            lifecycle("disable")
+            runtime("passive")
+            resource_sample("passive installed")
+            lifecycle("enable")
+            runtime("active")
             if args.restart_docker:
                 daemon_restart()
                 core.start_services()
                 runtime("active")
                 wait_gate("httpfixture")
                 call_tool("httpfixture", "v5:9")
+                wait_gate("githttp")
+                call_tool("githttp", "v1:7")
+                network_checks()
                 physical_stop()
                 daemon_restart()
                 core.start_services()
                 require(host.status(core.STATE)["observed"] == "stopped", "Daemon restart lost stop intent")
+                require(manage("runtime-status")["activation_requested"], "Daemon restart lost logical intent")
+                print("PASS: Docker daemon restart with both running and stopped physical intents", flush=True)
             print("PASS: real pinned Host + Core/Manager deployment and physical lifecycle", flush=True)
         finally:
             # Remove only the explicitly disposable owned project, including
