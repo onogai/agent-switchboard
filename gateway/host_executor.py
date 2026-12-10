@@ -12,6 +12,7 @@ from fastmcp import Client
 
 from . import discovery, host_deployments as hd
 from .host_backend import HostBackend, HostError
+from .host_management import render_reserved_plan
 
 log = logging.getLogger(__name__)
 
@@ -165,6 +166,9 @@ class HostExecutor:
                 recipe = op["snapshot"]["recipe"]
                 reserved = await asyncio.to_thread(hd.reserve_source, self.connect, target,
                                                     recipe.get("http_path", "/mcp"))
+                if "plan" in op["snapshot"] and op["snapshot"]["plan"] != render_reserved_plan(
+                        recipe, target, version, reserved["port"]):
+                    raise HostError("Approved recipe plan no longer matches pinned execution semantics")
                 if op["phase"] != "prepared":
                     await self._set_phase(op, "preparing")
                     status = await self.backend.status()

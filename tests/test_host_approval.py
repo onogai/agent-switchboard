@@ -1,0 +1,98 @@
+"""Real Manager HTTP approval boundaries and immutable trusted plans."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from gateway.registry import Registry
+from gateway.host_management import HostManagement
+from gateway.host_operations import OperationStore
+from infrastructure_admin import auth
+from infrastructure_admin.app import AdminConfig, create_app
+
+
+RECIPE = {"repository": "https://github.com/example/server.git", "commit": "a"*40,
+          "recipe": "node-npm-unlocked", "transport": "stdio", "command": ["node", "index.js"]}
+
+
+class HostApprovalTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.config = AdminConfig(gateway_db_path=root/"gateway.sqlite3", admin_db_path=root/"admin.sqlite3",
+                                  session_secret="s"*40, pin_pepper="p"*40, static_dir=root,
+                                  secure_cookie=False)
+        auth.initialize(self.config.admin_db_path)
+        registry = Registry.provision(self.config.gateway_db_path, private_unattended=False)
+        self.store = OperationStore.for_registry(registry)
+        self.store.provision()
+        self.store.set_runtime_intent(True)
+        self.app = create_app(self.config)
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://test")
+        self.addAsyncCleanup(self.client.aclose)
+
+    async def csrf(self):
+        return {"x-csrf-token": (await self.client.get("/admin/api/session")).json()["csrf_token"]}
+
+    async def login(self):
+        result = await self.client.post("/admin/api/login", json={"pin": "123456"}, headers=await self.csrf())
+        self.assertEqual(result.status_code, 200, result.text)
+        return {"x-csrf-token": result.json()["csrf_token"]}
+
+    async def create(self, headers):
+        result = await self.client.put("/admin/api/host/recipes/example", json=RECIPE, headers=headers)
+        self.assertEqual(result.status_code, 200, result.text)
+        result = await self.client.post("/admin/api/host/operations",
+                                        json={"action": "install", "target": "target", "recipe_id": "example"},
+                                        headers=headers)
+        self.assertEqual(result.status_code, 201, result.text)
+        return result.json()
+
+    async def decision(self, op, headers, **overrides):
+        return await self.client.post("/admin/api/host/operations/"+op["id"]+"/decision",
+                                      json={"digest": op["digest"], "approve": True, **overrides},
+                                      headers=headers)
+
+    async def test_pin_off_rejected_and_snapshot_immutable(self):
+        headers = await self.csrf()
+        op = await self.create(headers)
+        self.assertEqual(403, (await self.decision(op, headers)).status_code)
+        plan = op["snapshot"]["plan"]
+        self.assertEqual(plan["working_directory"], "/data/apps/target-"+op["id"])
+        self.assertEqual(plan["endpoint"], "http://mcp-host:8100/mcp")
+        self.assertEqual(plan["commit"], "a"*40)
+        self.assertTrue(plan["warnings"])
+        auth.set_pin("123456", self.config.pin_pepper, self.config.admin_db_path)
+        headers = await self.login()
+        edited = await self.client.put("/admin/api/host/recipes/example",
+                                       json={**RECIPE, "commit": "b"*40}, headers=headers)
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual(400, (await self.decision(op, {})).status_code)
+        self.assertEqual(400, (await self.decision(op, headers, digest="wrong")).status_code)
+        self.assertEqual(400, (await self.decision(op, headers, actor="local-operator")).status_code)
+        approved = await self.decision(op, headers)
+        self.assertEqual(200, approved.status_code, approved.text)
+        self.assertEqual(approved.json()["snapshot"], op["snapshot"])
+        self.assertEqual(400, (await self.decision(op, headers)).status_code)
+
+    async def test_pin_rotation_between_guard_and_decision(self):
+        auth.set_pin("123456", self.config.pin_pepper, self.config.admin_db_path)
+        headers = await self.login()
+        op = await self.create(headers)
+        actual = auth.with_current_pin_session
+        def rotated(path, version, decide):
+            auth.set_pin("654321", self.config.pin_pepper, path)
+            return actual(path, version, decide)
+        with patch.object(auth, "with_current_pin_session", side_effect=rotated):
+            self.assertEqual(409, (await self.decision(op, headers)).status_code)
+        self.assertEqual("pending", self.store.get_operation(op["id"])["status"])
+        self.assertEqual(401, (await self.decision(op, headers)).status_code)
+
+    async def test_local_human_same_request_and_reject(self):
+        op = await self.create(await self.csrf())
+        service = HostManagement(self.app.state.registry)
+        result = service.decide_human(op["id"], op["digest"], approve=False, actor="local-operator")
+        self.assertEqual("rejected", result["status"])
+        self.assertIsNone(self.store.claim_approved_request())

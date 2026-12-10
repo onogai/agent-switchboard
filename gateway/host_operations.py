@@ -176,7 +176,7 @@ class OperationStore:
         with closing(self.connect()) as db:
             return self._serialize_operation(self._operation_row(db, operation_id))
 
-    def create_request(self, action, target, recipe_id=None):
+    def create_request(self, action, target, recipe_id=None, *, plan_builder=None):
         """Reserve a stable logical ID and snapshot the exact requested recipe.
 
         Registry separately reserves ownership and a port before backend execution.
@@ -201,9 +201,12 @@ class OperationStore:
                     raise OperationError("Unknown recipe")
                 recipe = json.loads(row["recipe"])
                 recipe["id"] = target
-            snapshot = _json({"action": action, "target": target,
-                              "expected_revision": installation["revision"], "recipe": recipe})
             operation_id = uuid.uuid4().hex
+            snapshot = {"action": action, "target": target,
+                        "expected_revision": installation["revision"], "recipe": recipe}
+            if plan_builder is not None:
+                snapshot["plan"] = plan_builder(action, target, operation_id, recipe)
+            snapshot = _json(snapshot)
             db.execute("INSERT INTO operations(id,target,action,expected_revision,snapshot,digest,status,phase)"
                        " VALUES(?,?,?,?,?,?,'pending','approval')",
                        (operation_id, target, action, installation["revision"], snapshot, _digest(snapshot)))
@@ -216,7 +219,7 @@ class OperationStore:
                 and bool(installation["installed"]) == (row["action"] != "install")
                 and _digest(row["snapshot"]) == row["digest"])
 
-    def decide_request(self, operation_id, digest, *, approve, actor):
+    def decide_request(self, operation_id, digest, *, approve, actor, require_plan=False):
         """Internal trusted human authorization, never an agent-callable method."""
         if type(approve) is not bool or actor not in ("manager-pin", "local-operator"):
             raise OperationError("Human authorization required")
@@ -224,12 +227,25 @@ class OperationStore:
             row = self._operation_row(db, operation_id)
             if row["status"] != "pending" or row["digest"] != digest or not self._request_is_current(db, row):
                 raise OperationError("Stale or already decided Host operation")
+            if require_plan and not isinstance(json.loads(row["snapshot"]).get("plan"), dict):
+                raise OperationError("Request has no trusted rendered plan; prepare a new request")
             if approve and row["action"] != "uninstall" and not self._runtime_activation_requested(db):
                 raise OperationError("Host runtime is passive or disabling")
             db.execute("UPDATE operations SET status=?,phase=?,decided_by=? WHERE id=?",
                        ("approved" if approve else "rejected", "queued" if approve else "finished",
                         actor, operation_id))
             return self._serialize_operation(self._operation_row(db, operation_id))
+
+    def list_operations(self, limit=100):
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise OperationError("Expected operation limit between 1 and 200")
+        with closing(self.connect()) as db:
+            return [self._serialize_operation(row) for row in db.execute(
+                "SELECT * FROM operations ORDER BY rowid DESC LIMIT ?", (limit,))]
+
+    def list_installations(self):
+        with closing(self.connect()) as db:
+            return [dict(row) for row in db.execute("SELECT * FROM installations ORDER BY id")]
 
     def running_operation(self):
         with closing(self.connect()) as db:

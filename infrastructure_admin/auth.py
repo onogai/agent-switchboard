@@ -144,6 +144,19 @@ class SecurityChanged(ValueError):
     pass
 
 
+def with_current_pin_session(path, version, decision):
+    """Serialize a short trusted decision with PIN rotation/removal.
+
+    No network I/O in decision. The caller has verified session and CSRF.
+    """
+    with closing(_connect(path or admin_db_path())) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = _security_row(db)
+        if row["pin_verifier"] is None or row["pin_version"] != version:
+            raise SecurityChanged("Manager security state changed; sign in or reload")
+        return decision()
+
+
 def set_pin(pin: str | None, pepper: str, path: Path | None = None, *,
             expected: tuple[bool, int] | None = None) -> None:
     """Host recovery may omit expected; HTTP transitions must supply it."""
