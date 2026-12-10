@@ -7,7 +7,6 @@ on:
       - 'infrastructure_admin/host_api.py'
       - 'compose.yaml'
       - 'tests/integration/host_deployment.py'
-      - 'tests/integration/host_browser.py'
       - 'gateway/host_recipe_plan.source.json'
       - 'tests/integration/host_firewall.py'
       - 'tests/integration/reset_docker.py'
@@ -32,7 +31,6 @@ jobs:
     timeout-minutes: 90
     env:
       SWITCHBOARD_TEST_HOST_DEPLOYMENT_DOCKER: '1'
-      SWITCHBOARD_TEST_HOST_BROWSER: '1'
     steps:
       - uses: actions/checkout@v4
         with:

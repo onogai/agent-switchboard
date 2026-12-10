@@ -185,8 +185,8 @@ owned disposable project.
   commit before gate opening with an incompatible candidate. Normal Gateway
   startup restores the authoritative version without rebuilding it; the new
   contract requires ordinary review only after commit.
-- Live Manager HTTP PIN/CSRF/digest approval and a Chromium approval test
-  (CI uses a disposable browser container).
+- Live Manager HTTP PIN/CSRF/digest approval. Frontend contract tests/build run
+  separately on UI or Manager API changes; no browser in deployment integration.
 - Real Git update call probes report elapsed update time and last-old to
   first-new interval; Docker stats report three samples for each runtime mode.
 - Dedicated CI exercises Docker daemon restart with active and stopped intents.

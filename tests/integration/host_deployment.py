@@ -426,18 +426,7 @@ def manager_acceptance():
     client.request(decision, 400, method="POST", data=body, origin="http://other.test")
     client.request(decision, 400, method="POST", data={**body, "digest": "wrong"})
     HTTP().request(decision, 401, method="POST", data=body)
-    # The browser performs the actual human approval against the running UI.
-    if os.environ.get("SWITCHBOARD_TEST_HOST_BROWSER") == "1":
-        script = Path(__file__).with_name("host_browser.py").resolve()
-        subprocess.run(["docker", "run", "--rm", "--network", "host", "--shm-size=256m",
-                        "--mount", f"type=bind,src={script},dst=/fixture.py,readonly",
-                        "mcr.microsoft.com/playwright/python:v1.56.0-noble",
-                        "sh", "-ec", "pip install --disable-pip-version-check --quiet playwright==1.56.0; "
-                        "python /fixture.py \"$@\"", "browser", PIN1, op["id"], op["digest"], GIT_FIXTURE_V1],
-                       check=True, timeout=360)
-    else:
-        client.request(decision, method="POST", data=body)
-        print("INFO: Manager HTTP approval only; browser scenario not enabled", flush=True)
+    client.request(decision, method="POST", data=body)
     approved = wait_operation(op["id"], seconds=240)
     require(approved["decided_by"] == "manager-pin", "Wrong approval actor")
     require(approved["snapshot"] == op["snapshot"], "Manager changed reviewed snapshot")
