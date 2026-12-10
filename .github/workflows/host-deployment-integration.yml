@@ -1,0 +1,80 @@
+name: MCP Host deployment integration
+on:
+  pull_request:
+    paths:
+      - 'gateway/host_*.py'
+      - 'installer/host_*.py'
+      - 'infrastructure_admin/host_api.py'
+      - 'compose.yaml'
+      - 'tests/integration/host_deployment.py'
+      - 'tests/integration/host_firewall.py'
+      - '.github/workflows/host-deployment-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: switchboard-host-deployment-integration
+  cancel-in-progress: false
+jobs:
+  deployment:
+    # Never grant a public repository or a fork PR access to the home runner.
+    if: >-
+      github.event.repository.private &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.head_ref == 'feat/mcp-host-integration') ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/feat/mcp-host-integration'))
+    runs-on: [self-hosted, linux, switchboard-postgres-isolated]
+    timeout-minutes: 90
+    env:
+      SWITCHBOARD_TEST_HOST_DEPLOYMENT_DOCKER: '1'
+    steps:
+      - name: Verify dedicated disposable Docker environment
+        run: |
+          test "$(id -u)" -ne 0
+          test "$(id -g)" -ne 0
+          docker version
+          docker compose version
+          test -z "$(docker ps -aq)"
+          test -z "$(docker volume ls -q)"
+          sudo -n iptables -S DOCKER-USER
+          test "$(sysctl -n net.bridge.bridge-nf-call-iptables)" = 1
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: true
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Resolve exact pinned Host source revision
+        id: host
+        run: |
+          revision="$(python3 -c 'from installer.host_contract import HOST_REVISION; print(HOST_REVISION)')"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Require read-only private Host checkout credential
+        env:
+          HOST_CHECKOUT_TOKEN: ${{ secrets.MCP_HOST_CHECKOUT_TOKEN }}
+        run: |
+          if [ -z "$HOST_CHECKOUT_TOKEN" ]; then
+            echo "::error::Set repository Actions secret MCP_HOST_CHECKOUT_TOKEN with Contents: read on onogai/agent-switchboard-mcp-host."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: onogai/agent-switchboard-mcp-host
+          ref: ${{ steps.host.outputs.revision }}
+          token: ${{ secrets.MCP_HOST_CHECKOUT_TOKEN }}
+          persist-credentials: false
+          path: .integration-host-checkout
+      - name: Verify canonical planner and run real two-repo deployment tests
+        run: |
+          python3 scripts/check-host-recipe-plan.py .integration-host-checkout
+          python3 tests/integration/host_deployment.py --host-checkout .integration-host-checkout
+      - name: Verify cleanup
+        if: always()
+        run: |
+          docker ps -a --format '{{.Names}} {{.Status}}'
+          docker volume ls
+          test -z "$(docker ps -aq)"
+          test -z "$(docker volume ls -q)"
