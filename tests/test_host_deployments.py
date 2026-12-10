@@ -90,6 +90,37 @@ class HostDeploymentTests(unittest.TestCase):
         self.assertIsNone(self.r.public_tool("example_status", "interactive"))
         self.assertFalse(self.r._store_discovery(stale, [descriptor()]))
 
+    def test_verified_restore_keeps_previous_commit_and_grants(self):
+        previous = self.initial()
+        candidate = self.begin("b")
+        self.r.set_source("example", enabled=False)
+        restore = {**candidate, "version": previous["version"]}
+        self.assertTrue(self.r._store_discovery(self.source(), [descriptor()], restore=restore))
+        row = hd.get(self.r._connect, "example")
+        self.assertEqual(row["committed_operation"], previous["operation_id"])
+        self.assertEqual(row["committed_version"], previous["version"])
+        self.assertFalse(row["gate_closed"])
+        self.assertFalse(self.source()["enabled"])
+        self.r.set_source("example", enabled=True)
+        self.assertIsNotNone(self.r.public_tool("example_status", "interactive"))
+        self.assertFalse(self.commit(candidate))
+
+    def test_removal_preserves_intent_and_allows_reinstall(self):
+        self.initial()
+        removal = self.begin("b")
+        hd.commit_removal(self.r._connect, "example", removal)
+        self.assertFalse(self.source()["enabled"])
+        self.assertTrue(hd.get(self.r._connect, "example")["gate_closed"])
+        self.assertIsNone(self.r.public_tool("example_status", "interactive"))
+        self.r.set_source("example", enabled=False)
+        self.assertEqual(self.reserve()["port"], 8100)
+        candidate = self.begin("c")
+        self.assertTrue(self.commit(candidate))
+        hd.open_committed(self.r._connect, "example", candidate)
+        self.assertFalse(self.source()["enabled"])
+        self.r.set_source("example", enabled=True)
+        self.assertIsNotNone(self.r.public_tool("example_status", "interactive"))
+
     def test_operator_disabled_discovery(self):
         self.initial()
         candidate = self.begin("c")

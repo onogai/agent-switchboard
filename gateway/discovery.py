@@ -39,58 +39,64 @@ def _available_name(db, candidate: str) -> str:
     return f"{base}_{number}"
 
 
-async def refresh_source(source, *, control, upstream_transport, record_health, store_discovery):
+async def fetch_catalog(source, *, control, upstream_transport, response_hook=None):
+    """Retrieve an authoritative complete catalog, without Registry writes."""
     tools_loaded = False
     upstream_instructions = UNSET
+    if source.get("url"):
+        protect_url(source["url"])
+    if source["kind"] == "control":
+        tools = [tool.to_mcp_tool().model_dump(by_alias=True, exclude_none=True)
+                 for tool in await control.list_tools()]
+    elif source["kind"] == "http-get":
+        tools = rest_adapter.discover(source["url"], json.loads(source["http_get_tools"]))
+    else:
+        transport = upstream_transport(source, response_hook=response_hook)
+        try:
+            async with Client(transport, timeout=5, init_timeout=5) as client:
+                # The SDK's automatic pagination may return a truncated
+                # catalog at its page limit. Only a terminal page makes
+                # this discovery authoritative.
+                tools, cursor, seen_cursors = [], None, set()
+                for _ in range(250):
+                    page = (await client.list_tools_mcp(cursor=cursor)).model_dump(
+                        by_alias=True, exclude_none=True)
+                    tools.extend(page["tools"])
+                    cursor = page.get("nextCursor")
+                    if cursor is None:
+                        tools_loaded = True
+                        break
+                    if cursor in seen_cursors:
+                        raise RegistryError("Repeated upstream discovery cursor")
+                    seen_cursors.add(cursor)
+                if not tools_loaded:
+                    raise RegistryError("Upstream discovery page limit reached")
+                upstream_instructions = getattr(client, "instructions", UNSET)
+                if upstream_instructions is UNSET:
+                    init = getattr(client, "initialize_result", None)
+                    if init is not None:
+                        upstream_instructions = getattr(init, "instructions", None)
+        except Exception:
+            if not tools_loaded:
+                raise
+            # tools/list succeeded; an HTTP timeout on disconnect
+            # must not invalidate the received catalog.
+    return tools, upstream_instructions
+
+
+async def refresh_source(source, *, control, upstream_transport, record_health, store_discovery):
     observed, hook = capture_rate_limit()
     try:
-        if source.get("url"):
-            protect_url(source["url"])
-        if source["kind"] == "control":
-            tools = [tool.to_mcp_tool().model_dump(by_alias=True, exclude_none=True)
-                     for tool in await control.list_tools()]
-        elif source["kind"] == "http-get":
-            tools = rest_adapter.discover(source["url"], json.loads(source["http_get_tools"]))
-        else:
-            transport = upstream_transport(source, response_hook=hook)
-            try:
-                async with Client(transport, timeout=5, init_timeout=5) as client:
-                    # The SDK's automatic pagination may return a truncated
-                    # catalog at its page limit. Only a terminal page makes
-                    # this discovery authoritative.
-                    tools, cursor, seen_cursors = [], None, set()
-                    for _ in range(250):
-                        page = (await client.list_tools_mcp(cursor=cursor)).model_dump(
-                            by_alias=True, exclude_none=True)
-                        tools.extend(page["tools"])
-                        cursor = page.get("nextCursor")
-                        if cursor is None:
-                            tools_loaded = True
-                            break
-                        if cursor in seen_cursors:
-                            raise RegistryError("Repeated upstream discovery cursor")
-                        seen_cursors.add(cursor)
-                    if not tools_loaded:
-                        raise RegistryError("Upstream discovery page limit reached")
-                    upstream_instructions = getattr(client, "instructions", UNSET)
-                    if upstream_instructions is UNSET:
-                        init = getattr(client, "initialize_result", None)
-                        if init is not None:
-                            upstream_instructions = getattr(init, "instructions", None)
-            except Exception:
-                if not tools_loaded:
-                    raise
-                # tools/list succeeded; an HTTP timeout on disconnect
-                # must not invalidate the received catalog.
+        tools, upstream_instructions = await fetch_catalog(
+            source, control=control, upstream_transport=upstream_transport, response_hook=hook)
     except Exception as exc:
         status, error, retry_at = failure_health(exc, observed)
-        await asyncio.to_thread(record_health, source, status, error, retry_at,
-                                actor="discovery")
+        await asyncio.to_thread(record_health, source, status, error, retry_at, actor="discovery")
         return
     await asyncio.to_thread(store_discovery, source, tools,
                             upstream_instructions=upstream_instructions)
 
-def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, deployment=None):
+def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, deployment=None, restore=None):
     source_id = source["id"]
     seen = set()
     with closing(connect()) as db, db:
@@ -99,7 +105,12 @@ def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, depl
         if current is None:
             return False
         owned = host_deployments.owned(db, source_id)
-        if deployment is not None:
+        if deployment is not None and restore is not None:
+            raise RegistryError("Conflicting deployment discovery modes")
+        if restore is not None:
+            if not host_deployments.matches_restore(owned, restore) or current["trusted"] != 0:
+                return False
+        elif deployment is not None:
             # Only the trusted executor supplies the current candidate identity.
             # Operator enabled state is independent of deployment discovery.
             if not host_deployments.matches_candidate(owned, deployment) or current["trusted"] != 0:
@@ -201,5 +212,7 @@ def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, depl
                        (_now(), _now(), source_id))
         if deployment is not None:
             host_deployments.commit_candidate(db, source_id, deployment)
+        elif restore is not None:
+            host_deployments.finish_restore(db, source_id, restore)
     return True
 

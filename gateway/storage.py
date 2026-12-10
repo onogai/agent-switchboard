@@ -194,7 +194,7 @@ class RegistryStorage:
             self.activity_log.validate_schema(db)
         elif not pre_host:
             db.execute("SELECT source_id,port,http_path,gate_closed,generation,operation_id,candidate_version,"
-                       "committed_generation,committed_version,committed_operation FROM host_deployments LIMIT 0")
+                       "committed_generation,committed_version,committed_operation,saved_enabled FROM host_deployments LIMIT 0")
         system = db.execute("SELECT kind,auth_type,auth_secret FROM sources "
                             "WHERE id='switchboard'").fetchone()
         if system is None or tuple(system) != ("control", "none", None):

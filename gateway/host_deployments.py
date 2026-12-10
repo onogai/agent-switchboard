@@ -20,7 +20,8 @@ CREATE TABLE host_deployments (
     candidate_version TEXT,
     committed_generation INTEGER,
     committed_version TEXT,
-    committed_operation TEXT
+    committed_operation TEXT,
+    saved_enabled INTEGER CHECK(saved_enabled IN (0,1))
 )
 """
 
@@ -79,7 +80,7 @@ def begin(connect, source_id, operation_id, candidate_version):
             if row["candidate_version"] != candidate_version:
                 raise RegistryConflict("Operation candidate changed")
             return dict(row)
-        if row["gate_closed"] and row["operation_id"] is not None:
+        if row["operation_id"] is not None and row["operation_id"] != row["committed_operation"]:
             raise RegistryConflict("Previous Host deployment requires recovery")
         db.execute("UPDATE host_deployments SET gate_closed=1,generation=generation+1,"
                    "operation_id=?,candidate_version=? WHERE source_id=?",
@@ -98,9 +99,12 @@ def matches_candidate(row, deployment):
 
 def commit_candidate(db, source_id, deployment):
     """Called ONLY inside store_discovery's authoritative SQLite transaction."""
+    row = owned(db, source_id)
+    if row["saved_enabled"] is not None:
+        db.execute("UPDATE sources SET enabled=? WHERE id=?", (row["saved_enabled"], source_id))
     db.execute("UPDATE host_deployments SET committed_generation=generation,"
-               "committed_version=candidate_version,committed_operation=operation_id WHERE source_id=?",
-               (source_id,))
+               "committed_version=candidate_version,committed_operation=operation_id,saved_enabled=NULL "
+               "WHERE source_id=?", (source_id,))
 
 
 def open_committed(connect, source_id, deployment):
@@ -115,3 +119,59 @@ def open_committed(connect, source_id, deployment):
             raise RegistryConflict("Host deployment has not been committed")
         db.execute("UPDATE host_deployments SET gate_closed=0 WHERE source_id=?", (source_id,))
         return dict(owned(db, source_id))
+
+
+def source_config(connect, source_id):
+    """Narrow trusted discovery config, independent of operator enabled state."""
+    with closing(connect()) as db:
+        row = db.execute("SELECT s.* FROM sources s JOIN host_deployments hd ON hd.source_id=s.id "
+                         "WHERE s.id=? AND s.kind='http' AND s.auth_type='none' AND s.trusted=0",
+                         (source_id,)).fetchone()
+        if row is None:
+            raise RegistryError("Unknown or invalid owned Host source")
+        return dict(row)
+
+
+def matches_restore(row, restore):
+    return (row is not None and row["gate_closed"] == 1
+            and row["generation"] == restore["generation"]
+            and row["operation_id"] == restore["operation_id"]
+            and row["committed_version"] is not None
+            and row["committed_version"] == restore["version"])
+
+
+def finish_restore(db, source_id, restore):
+    """Complete verified rollback/recovery without rewriting the commit marker."""
+    db.execute("UPDATE host_deployments SET operation_id=committed_operation,"
+               "candidate_version=committed_version,gate_closed=0 WHERE source_id=?", (source_id,))
+
+
+def abandon_empty(connect, source_id, generation, operation_id):
+    """Failed initial install, verified no process remains. Identity is retained."""
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = owned(db, source_id)
+        if (row is None or row["generation"] != generation or row["operation_id"] != operation_id
+                or row["committed_version"] is not None or not row["gate_closed"]):
+            raise RegistryConflict("Host deployment changed during empty recovery")
+        db.execute("UPDATE host_deployments SET operation_id=committed_operation,"
+                   "candidate_version=NULL WHERE source_id=?", (source_id,))
+
+
+def commit_removal(connect, source_id, deployment):
+    """The authoritative marker for uninstall; preserve contracts and intent."""
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = owned(db, source_id)
+        if not matches_candidate(row, deployment):
+            raise RegistryConflict("Stale Host removal")
+        enabled = db.execute("SELECT enabled FROM sources WHERE id=?", (source_id,)).fetchone()[0]
+        db.execute("UPDATE sources SET enabled=0,refresh_requested=0,revision=revision+1 WHERE id=?", (source_id,))
+        db.execute("UPDATE host_deployments SET committed_generation=generation,"
+                   "committed_version=NULL,committed_operation=operation_id,candidate_version=NULL,"
+                   "saved_enabled=? WHERE source_id=?", (enabled, source_id))
+
+
+def all_deployments(connect):
+    with closing(connect()) as db:
+        return [dict(row) for row in db.execute("SELECT * FROM host_deployments ORDER BY source_id")]
