@@ -192,7 +192,7 @@ export type HostOperation = {
   snapshot: { recipe: HostRecipe | null; plan: Record<string, unknown>; expected_revision: number }
 }
 export type HostInstallation = {
-  installation: { id: string; revision: number; installed: number; enabled: number }
+  installation: { id: string; revision: number; installed: number; enabled: number; deferred_operation: string | null }
   deployment: { port: number; http_path: string; committed_version: string | null; gate_closed: number } | null
   commit: string | null; endpoint: string | null; source_status: string | null; last_discovery: string | null
 }

@@ -92,7 +92,7 @@ class HostManagement:
         result = []
         for record in self.store.list_installations():
             state = deployments.get(record["id"])
-            if not record["installed"] and (state is None or state["committed_operation"] is None):
+            if not record["installed"] and not record["deferred_operation"] and (state is None or state["committed_operation"] is None):
                 continue
             source = hd.owned_source_config(self.registry._connect, record["id"]) if state else {}
             recipe = None

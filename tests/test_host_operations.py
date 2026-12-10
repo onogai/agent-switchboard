@@ -122,6 +122,13 @@ class HostOperationTests(unittest.TestCase):
         self.assertEqual(resumed["phase"], "prepared")
         self.assertTrue(self.store.installation_record("target")["enabled"])
 
+    def test_empty_reservation_is_not_a_lifecycle_target(self):
+        self.store.set_runtime_intent(True)
+        self.prepare()
+        for action in ("start", "stop", "restart"):
+            with self.assertRaises(OperationError):
+                self.store.queue_lifecycle(action, "target")
+
     def test_uninstall_reinstall_revision(self):
         self.store.set_runtime_intent(True)
         install = self.prepare()

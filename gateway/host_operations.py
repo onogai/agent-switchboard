@@ -159,6 +159,20 @@ class OperationStore:
             "SELECT 1 FROM lifecycle_requests WHERE target IS NULL AND status IN ('queued','running')"
         ).fetchone()
 
+    @staticmethod
+    def _lifecycle_target(db, target):
+        return db.execute(
+            "SELECT i.*, (SELECT o.id FROM operations o WHERE o.target=i.id "
+            "AND o.status='deferred' AND o.action IN ('install','update')) AS deferred_operation "
+            "FROM installations i WHERE i.id=?", (_id(target),)).fetchone()
+
+    def lifecycle_target(self, target):
+        with closing(self.connect()) as db:
+            row = self._lifecycle_target(db, target)
+            if row is None:
+                raise OperationError("Unknown Host installation")
+            return dict(row)
+
     def queue_lifecycle(self, action, target=None):
         """Submit intent to the single Gateway worker; never call the backend here."""
         if action not in ("enable", "disable", "start", "stop", "restart"):
@@ -167,9 +181,9 @@ class OperationStore:
             raise OperationError("Global actions have no installation target")
         with self.write() as db:
             if target is not None:
-                row = db.execute("SELECT installed,enabled FROM installations WHERE id=?", (_id(target),)).fetchone()
-                if row is None or not row["installed"]:
-                    raise OperationError("Unknown installed MCP")
+                row = self._lifecycle_target(db, target)
+                if row is None or not (row["installed"] or (action in ("start", "stop") and row["deferred_operation"])):
+                    raise OperationError("No committed installation or eligible deferred candidate")
                 if action == "restart" and (not row["enabled"] or not self._runtime_accepting_requests(db)):
                     raise OperationError("Restart requires an enabled installation and active runtime intent")
             existing = db.execute(
@@ -328,7 +342,7 @@ class OperationStore:
 
     def list_installations(self):
         with closing(self.connect()) as db:
-            return [dict(row) for row in db.execute("SELECT * FROM installations ORDER BY id")]
+            return [dict(self._lifecycle_target(db, row["id"])) for row in db.execute("SELECT id FROM installations ORDER BY id")]
 
     def running_operation(self):
         with closing(self.connect()) as db:

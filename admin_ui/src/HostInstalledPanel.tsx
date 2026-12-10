@@ -54,30 +54,31 @@ export function HostInstalledPanel({ rows, onOperation }: {
     </CardContent></Card>
     <Card><CardContent>
       <Typography variant="h6">Installed MCPs</Typography>
-      {rows.filter(row => row.installation.installed).map(row => {
+      {rows.filter(row => row.installation.installed || row.installation.deferred_operation).map(row => {
         const { installation, deployment } = row
         const process = status?.observed.processes.find(p => p.id === installation.id)
         return <Box key={installation.id} sx={{ py: 1.5, borderBottom: 1, borderColor: 'divider' }}>
           <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
             <Typography fontWeight={600}>{installation.id}</Typography>
+            {installation.deferred_operation && <Chip size="small" label="Deferred candidate" />}
             <Chip size="small" label={installation.enabled ? 'Enabled intent' : 'Disabled intent'} />
             <Chip size="small" label={process?.status || 'unknown'} />
-            <Chip size="small" label={deployment?.gate_closed ? 'Deployment gated' : 'Gate open'} />
+            <Chip size="small" label={!deployment ? 'No deployment' : deployment.gate_closed ? 'Deployment gated' : 'Gate open'} />
           </Stack>
           <Typography variant="body2" sx={{ mt: .5, overflowWrap: 'anywhere' }}>{row.commit || ''} · {row.endpoint || ''}</Typography>
           <Typography variant="caption" color="text.secondary">Registry: {row.source_status || 'unknown'} · Last discovery: {row.last_discovery || '—'}</Typography>
           <Stack direction="row" spacing={.5} useFlexGap flexWrap="wrap">
             <Button size="small" onClick={() => request('start', installation.id)} disabled={(unavailable && !confirmedStopped) || pending(installation.id) || pending(null)}>Start</Button>
             <Button size="small" onClick={() => request('stop', installation.id)} disabled={pending(installation.id) || pending(null)}>Stop</Button>
-            <Button size="small" onClick={() => request('restart', installation.id)} disabled={unavailable || !installation.enabled || !status?.activation_requested || pending(installation.id) || pending(null)}>Restart</Button>
+            <Button size="small" onClick={() => request('restart', installation.id)} disabled={!installation.installed || unavailable || !installation.enabled || !status?.activation_requested || pending(installation.id) || pending(null)}>Restart</Button>
             <Button size="small" onClick={() => setDetail({ target: installation.id, view: 'inspect' })}>Inspect</Button>
             <Button size="small" onClick={() => setDetail({ target: installation.id, view: 'logs' })}>Logs</Button>
-            <Button size="small" onClick={() => onOperation('update', installation.id)}>Update</Button>
-            <Button size="small" color="error" onClick={() => onOperation('uninstall', installation.id)}>Uninstall</Button>
+            <Button size="small" disabled={!installation.installed || !!installation.deferred_operation} onClick={() => onOperation('update', installation.id)}>Update</Button>
+            <Button size="small" color="error" disabled={!installation.installed || !!installation.deferred_operation} onClick={() => onOperation('uninstall', installation.id)}>Uninstall</Button>
           </Stack>
         </Box>
       })}
-      {!rows.some(row => row.installation.installed) && <Typography color="text.secondary">No installed MCPs.</Typography>}
+      {!rows.some(row => row.installation.installed || row.installation.deferred_operation) && <Typography color="text.secondary">No installed MCPs.</Typography>}
     </CardContent></Card>
     <Dialog open={confirmation !== null} onClose={() => !mutate.isPending && setConfirmation(null)}>
       <DialogTitle>Confirm lifecycle request</DialogTitle>

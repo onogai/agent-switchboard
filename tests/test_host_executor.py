@@ -133,6 +133,28 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
     def granted(self):
         return self.r.public_tool("example_status", "interactive") is not None
 
+    async def test_stopped_reinstall_deferred_can_be_started(self):
+        old = await self.initial()
+        port = self.state()["port"]
+        self.store.queue_lifecycle("stop", "example")
+        await self.e.lifecycle.process_next()
+        remove = self.approved("uninstall")
+        await self.e.execute(remove)
+        candidate = self.approved("install")
+        await self.e.execute(candidate)
+        self.assertEqual("deferred", self.store.get_operation(candidate["id"])["status"])
+        record = self.store.lifecycle_target("example")
+        self.assertFalse(record["installed"])
+        self.assertFalse(record["enabled"])
+        self.assertEqual(candidate["id"], record["deferred_operation"])
+        self.assertFalse(self.granted())
+        self.store.queue_lifecycle("start", "example")
+        await self.e.lifecycle.process_next()
+        self.assertEqual("succeeded", self.store.lifecycle_requests()[0]["status"])
+        self.assertEqual("succeeded", self.store.get_operation(candidate["id"])["status"])
+        self.assertEqual(port, self.state()["port"])
+        self.assertTrue(self.granted())
+
     async def test_slow_preparation_preserves_old_access(self):
         old = await self.initial()
         self.backend.prepare_started = asyncio.Event()

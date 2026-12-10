@@ -55,6 +55,9 @@ class HostLifecycle:
                 if result["status"] != "succeeded":
                     raise HostError("Deferred deployment did not commit: " + str(result["outcome"]))
                 return True
+        installation = await asyncio.to_thread(self.store.lifecycle_target, target)
+        if not installation["installed"] and installation["deferred_operation"]:
+            return False  # Intent retained until global activation.
         state = await self.admission.close_gate(target)
         await self.admission.drain_calls(target, timeout=executor.drain_timeout)
         return await executor._restore_authoritative_version(target, state, restart=restart)
@@ -86,7 +89,10 @@ class HostLifecycle:
                     # global enable can launch any process.
                     _, row = await executor._runtime_installation(target)
                     if row is not None and row.get("installed") and row.get("enabled"):
-                        await self.backend.request("/lifecycle", {"id": target, "action": "stop"})
+                        installation = await asyncio.to_thread(self.store.lifecycle_target, target)
+        if not installation["installed"] and installation["deferred_operation"]:
+            return "Deferred candidate activation disabled; no committed process"
+        await self.backend.request("/lifecycle", {"id": target, "action": "stop"})
                         _, row = await executor._runtime_installation(target)
                         if row is None or row.get("enabled") is not False:
                             raise HostError("Cannot safely isolate " + target)
@@ -99,7 +105,7 @@ class HostLifecycle:
         # Verify each eligible installation independently. One failed probe
         # leaves that source gated, not other hosted or native MCPs.
         for installation in await asyncio.to_thread(self.store.list_installations):
-            if not installation["installed"] or not installation["enabled"]:
+            if not (installation["installed"] or installation["deferred_operation"]) or not installation["enabled"]:
                 continue
             target = installation["id"]
             if target in failures:
@@ -143,8 +149,8 @@ class HostLifecycle:
             elif action == "stop":
                 outcome = await self._stop(target)
             else:
-                installation = await asyncio.to_thread(self.store.installation_record, target)
-                if not installation["installed"]:
+                installation = await asyncio.to_thread(self.store.lifecycle_target, target)
+                if not (installation["installed"] or (action == "start" and installation["deferred_operation"])):
                     raise HostError("Installation was removed before lifecycle execution")
                 if action == "restart" and (not installation["enabled"]
                                              or not await self.executor._runtime_activation_requested()):
