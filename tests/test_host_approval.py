@@ -56,6 +56,22 @@ class HostApprovalTests(unittest.IsolatedAsyncioTestCase):
                                       json={"digest": op["digest"], "approve": True, **overrides},
                                       headers=headers)
 
+    async def test_cli_recipe_visible_in_manager_and_create_only_does_not_replace(self):
+        import io
+        from gateway import host_cli
+        registry = self.app.state.registry
+        decorated = {**RECIPE, "display_name": "Example", "icon": "finance"}
+        with patch.object(host_cli, "Registry", return_value=registry), patch("sys.stdin", io.StringIO(json.dumps(decorated))), patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(0, host_cli.main(["recipe-put", "example"]))
+        response = await self.client.get("/admin/api/host/recipes")
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual("Example", response.json()["recipes"]["example"]["display_name"])
+        response = await self.client.put("/admin/api/host/recipes/example?create_only=1",
+                                         json={**RECIPE, "display_name": "Replacement"}, headers=await self.csrf())
+        self.assertEqual(400, response.status_code, response.text)
+        response = await self.client.get("/admin/api/host/recipes")
+        self.assertEqual("Example", response.json()["recipes"]["example"]["display_name"])
+
     async def test_pin_off_rejected_and_snapshot_immutable(self):
         headers = await self.csrf()
         op = await self.create(headers)

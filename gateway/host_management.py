@@ -42,7 +42,7 @@ class HostManagement:
         self.registry = registry
         self.store = OperationStore.for_registry(registry)
 
-    def put_recipe(self, recipe_id, recipe):
+    def put_recipe(self, recipe_id, recipe, *, create_only=False):
         recipes.validate_installation_id(recipe_id)
         if not isinstance(recipe, dict):
             raise OperationError("Recipe must be a JSON object")
@@ -50,7 +50,7 @@ class HostManagement:
         # Recipe identity is independent from the target installation identity.
         recipe["id"] = recipe_id
         render_reserved_plan(recipe, recipe_id, "0"*32, 8100)
-        self.store.put_recipe(recipe_id, recipe)
+        self.store.put_recipe(recipe_id, recipe, create_only=create_only)
         return recipe
 
     def delete_recipe(self, recipe_id):
@@ -109,14 +109,19 @@ class HostManagement:
             if not record["installed"] and not record["deferred_operation"] and (state is None or state["committed_operation"] is None):
                 continue
             source = hd.owned_source_config(self.registry._connect, record["id"]) if state else {}
-            recipe = None
+            snapshot = None
             if state and state["committed_version"] is not None:
-                recipe = self.store.get_operation(state["committed_operation"])["snapshot"]["recipe"]
+                snapshot = self.store.get_operation(state["committed_operation"])["snapshot"]
+            elif record["deferred_operation"]:
+                snapshot = self.store.get_operation(record["deferred_operation"])["snapshot"]
+            recipe = snapshot["recipe"] if snapshot else None
             result.append({"installation": record, "deployment": state,
+                           "recipe": recipe, "recipe_id": snapshot.get("recipe_id") if snapshot else None,
                            "commit": recipe["commit"] if recipe else None,
                            "endpoint": source.get("url"),
                            "source_enabled": bool(source["enabled"]) if "enabled" in source else None,
                            "source_status": source.get("status"),
+                           "source_error": source.get("error"),
                            "last_discovery": source.get("catalog_checked_at")})
         return result
 

@@ -22,7 +22,8 @@ async def recipes(request):
 async def recipe_set(request):
     body = await http.body(request)
     return http.response(await asyncio.to_thread(service(request).put_recipe,
-                                                 request.path_params["recipe_id"], body))
+                                                 request.path_params["recipe_id"], body,
+                                                 create_only=request.query_params.get("create_only") == "1"))
 
 
 async def recipe_delete(request):

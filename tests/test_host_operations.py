@@ -31,6 +31,7 @@ class HostOperationTests(unittest.TestCase):
         self.assertEqual(self.store.get_operation(row["id"]), row)
         self.assertEqual(row["snapshot"]["recipe"]["commit"], "a"*40)
         self.assertEqual(row["snapshot"]["recipe"]["id"], "target")
+        self.assertEqual(row["snapshot"]["recipe_id"], "example")
         with self.assertRaises(OperationError):
             self.approve(row, actor="control:interactive")
         with self.assertRaises(OperationError):

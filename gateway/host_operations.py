@@ -132,14 +132,19 @@ class OperationStore:
             db.execute("BEGIN IMMEDIATE")
             yield db
 
-    def put_recipe(self, recipe_id, recipe):
+    def put_recipe(self, recipe_id, recipe, *, create_only=False):
         """Store a recipe; full recipe validation is required by the service."""
         _id(recipe_id)
         if not isinstance(recipe, dict):
             raise OperationError("Recipe must be a JSON object")
         with self.write() as db:
-            db.execute("INSERT INTO recipes VALUES(?,?) ON CONFLICT(id) DO UPDATE SET recipe=excluded.recipe",
-                       (recipe_id, _json(recipe)))
+            if create_only:
+                inserted = db.execute("INSERT OR IGNORE INTO recipes VALUES(?,?)", (recipe_id, _json(recipe)))
+                if not inserted.rowcount:
+                    raise OperationError("Recipe already exists; choose Edit to replace it")
+            else:
+                db.execute("INSERT INTO recipes VALUES(?,?) ON CONFLICT(id) DO UPDATE SET recipe=excluded.recipe",
+                           (recipe_id, _json(recipe)))
 
     def delete_recipe(self, recipe_id):
         with self.write() as db:
@@ -302,6 +307,8 @@ class OperationStore:
             operation_id = uuid.uuid4().hex
             snapshot = {"action": action, "target": target,
                         "expected_revision": installation["revision"], "recipe": recipe}
+            if recipe is not None:
+                snapshot["recipe_id"] = recipe_id
             if plan_builder is not None:
                 snapshot["plan"] = plan_builder(action, target, operation_id, recipe)
             snapshot = _json(snapshot)

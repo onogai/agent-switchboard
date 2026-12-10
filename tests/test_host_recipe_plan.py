@@ -15,6 +15,17 @@ class RecipePlanTests(unittest.TestCase):
         blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
         self.assertEqual(blob, pin["git_blob_sha"])
 
+    def test_metadata_does_not_change_execution(self):
+        recipe = {"id": "example", "repository": "https://github.com/example/server.git",
+                  "commit": "a"*40, "recipe": "python-project", "transport": "stdio", "command": ["server"]}
+        kwargs = dict(app_dir="/apps/example", state_dir="/state/example", port=8100)
+        decorated = {**recipe, "display_name": "Example", "description": "Description", "icon": "finance"}
+        self.assertEqual(plan.render_installation_plan(recipe, **kwargs),
+                         plan.render_installation_plan(decorated, **kwargs))
+        for bad in ({"icon": "https://example.com/icon"}, {"display_name": "x"*81}, {"description": ""}):
+            with self.assertRaises(ValueError):
+                plan.validate_recipe({**recipe, **bad})
+
     def test_preview_uses_canonical_recipe_rendering(self):
         recipe = {
             "id": "example", "repository": "https://github.com/example/server.git",

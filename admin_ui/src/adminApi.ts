@@ -190,11 +190,12 @@ export type HostOperation = {
   id: string; target: string; action: string; status: string; phase: string
   digest: string; outcome: string | null; decided_by: string | null
   deployment_committed?: boolean; current_deployment?: boolean; current_deployment_gate?: 'open' | 'closed' | null
-  snapshot: { recipe: HostRecipe | null; plan: Record<string, unknown>; expected_revision: number }
+  snapshot: { recipe: HostRecipe | null; recipe_id?: string; plan: Record<string, unknown>; expected_revision: number }
 }
 export type HostInstallation = {
   installation: { id: string; revision: number; installed: number; enabled: number; deferred_operation: string | null }
   deployment: { port: number; http_path: string; committed_version: string | null; gate_closed: number } | null
+  recipe?: HostRecipe | null; recipe_id?: string | null; source_error?: string | null
   commit: string | null; endpoint: string | null; source_enabled: boolean | null; source_status: string | null; last_discovery: string | null
 }
 export type HostLifecycleAction = 'enable' | 'disable' | 'start' | 'stop' | 'restart'
@@ -209,7 +210,7 @@ export type HostRuntimeStatus = {
 
 export const adminApi = {
   hostRecipes: () => request<{ recipes: Record<string, HostRecipe> }>('/host/recipes'),
-  hostRecipePut: (id: string, value: HostRecipe) => mutate<HostRecipe>('/host/recipes/' + encodeURIComponent(id), 'PUT', value),
+  hostRecipePut: (id: string, value: HostRecipe, createOnly = false) => mutate<HostRecipe>('/host/recipes/' + encodeURIComponent(id) + (createOnly ? '?create_only=1' : ''), 'PUT', value),
   hostRecipeDelete: (id: string) => mutate<{ deleted: string }>('/host/recipes/' + encodeURIComponent(id), 'DELETE', {}),
   hostInstalled: () => request<{ installations: HostInstallation[] }>('/host/installed'),
   hostRuntime: () => request<HostRuntimeStatus>('/host/runtime'),
