@@ -185,7 +185,7 @@ def ensure_network(root, containers):
     ids = {row["Id"] for row in containers.values()}
     if value is None:
         subnet = ipaddress.IPv4Network(SUBNET)
-        if any(subnet.overlaps(ipaddress.IPv4Network(route)) for route in firewall.local_routes()):
+        if any(subnet.overlaps(ipaddress.IPv4Network(route)) for route in firewall.local_routes(include_covered=True)):
             raise InstallError("Dedicated MCP Host subnet conflicts with an existing local route")
         docker("network", "create", "--driver", "bridge", "--subnet", SUBNET,
                "--gateway", GATEWAY, "--opt", "com.docker.network.bridge.name="+BRIDGE,

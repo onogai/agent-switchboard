@@ -21,8 +21,9 @@ before accepting its security boundary.
   `switchboard-mcp-host`. If this overlaps an existing route/network,
   provisioning fails closed. IPv6 is disabled for this network/container.
 - Public HTTP(S) and explicitly configured public DNS 1.1.1.1/9.9.9.9.
-  Other outbound ports are not supported in this MVP. Local routed prefixes
-  are snapshotted at reconciliation; re-run local reconciliation if routing
+  Other outbound ports are not supported in this MVP. Public-numbered local routed prefixes
+  are snapshotted at reconciliation; new private add-on networks are already
+  covered by the fixed private ranges. Re-run local reconciliation if routing
   or firewall configuration changes. Do not use a privileged firewall reload
   that removes the owned rules while Host is running.
 

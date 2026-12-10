@@ -45,3 +45,13 @@ class HostFirewallTests(unittest.TestCase):
                                        "--ctstate", "NEW,ESTABLISHED", "-j", "ACCEPT"]),
                          fw._canonical(["-s", HOST_IP+"/32", "-m", "tcp", "-p", "tcp",
                                        "--ctstate", "ESTABLISHED,NEW", "-j", "ACCEPT"]))
+
+
+    def test_private_addon_network_changes_do_not_invalidate_equivalent_rules(self):
+        from types import SimpleNamespace
+        import json
+        rows = [{"dst": "default"}, {"dst": "172.20.0.0/16"},
+                {"dst": "172.31.240.0/28"}, {"dst": "8.8.8.0/24"}]
+        with patch.object(fw, "command", return_value=SimpleNamespace(stdout=json.dumps(rows))):
+            self.assertEqual(fw.local_routes(), ("8.8.8.0/24",))
+            self.assertIn("172.31.240.0/28", fw.local_routes(include_covered=True))

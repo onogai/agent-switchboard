@@ -41,12 +41,15 @@ def iptables(*args, check=True):
     return command("iptables", "-w", "5", *args, privileged=True, check=check)
 
 
-def local_routes():
+def local_routes(*, include_covered=False):
     """Block host-connected/routed destinations, even public-numbered LANs."""
     try:
         rows = json.loads(command("ip", "-j", "-4", "route", "show", "table", "all").stdout)
-        return tuple(sorted({str(ipaddress.IPv4Network(r["dst"], strict=False))
-                             for r in rows if r.get("dst") not in (None, "default", "0.0.0.0/0")}))
+        covered = tuple(ipaddress.IPv4Network(value) for value in PRIVATE)
+        routes = {ipaddress.IPv4Network(r["dst"], strict=False)
+                  for r in rows if r.get("dst") not in (None, "default", "0.0.0.0/0")}
+        return tuple(sorted(str(route) for route in routes
+                            if include_covered or not any(route.subnet_of(network) for network in covered)))
     except (ValueError, KeyError, TypeError) as exc:
         raise InstallError("Cannot verify IPv4 host routes") from exc
 
