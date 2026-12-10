@@ -30,7 +30,8 @@ class HostFirewallTests(unittest.TestCase):
         listed = {"DOCKER-USER": [fw._jump(fw.FORWARD_CHAIN)],
                   "INPUT": [fw._jump(fw.INPUT_CHAIN)], **expected}
         with patch.object(fw, "prerequisites"), patch.object(fw, "local_routes", return_value=()), \
-             patch.object(fw, "_listed", side_effect=lambda name: listed[name]):
+             patch.object(fw, "_listed", side_effect=lambda name: listed[name]), \\
+             patch("installer.host_bridge_firewall.verify"):
             fw.verify()
             listed[fw.FORWARD_CHAIN] = list(reversed(expected[fw.FORWARD_CHAIN]))
             with self.assertRaises(fw.InstallError):

@@ -24,11 +24,11 @@ PRIVATE = (
 )
 
 
-def command(*args, privileged=False, check=True):
+def command(*args, privileged=False, check=True, input_text=None):
     prefix = ["sudo", "-n", "--"] if privileged and os.geteuid() != 0 else []
     try:
         result = subprocess.run([*prefix, *args], text=True, capture_output=True,
-                                timeout=20, check=False)
+                                timeout=20, check=False, input=input_text)
     except (OSError, subprocess.SubprocessError) as exc:
         raise InstallError("Cannot execute local firewall/network command: " + args[0]) from exc
     if check and result.returncode:
@@ -134,6 +134,8 @@ def verify():
         actual = _listed(chain)
         if [_canonical(r) for r in actual] != [_canonical(r) for r in expected[chain]]:
             raise InstallError("MCP Host firewall rules differ from expected: " + chain)
+    from . import host_bridge_firewall
+    host_bridge_firewall.verify()
 
 
 def apply():
@@ -159,4 +161,6 @@ def apply():
         for rule in expected[chain]:
             iptables("-A", chain, *rule)
         iptables("-I", parent, "1", *jump)
+    from . import host_bridge_firewall
+    host_bridge_firewall.apply()
     verify()

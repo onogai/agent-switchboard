@@ -14,7 +14,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from installer import host_firewall as fw, host_deployment as deployment
+from installer import host_firewall as fw, host_deployment as deployment, host_bridge_firewall as bridge
 from installer.host_contract import BRIDGE, DNS, GATEWAY, HOST_IP, NETWORK, OWNER_LABEL, PEERS, SUBNET
 
 IMAGE = "python:3.12-slim"
@@ -101,6 +101,9 @@ def checks(private_ip, published, local_port):
 
 
 def cleanup_firewall():
+    rows = bridge._table(missing=True)
+    if rows is not None and bridge._owned(rows):
+        bridge.nft("delete", "table", "bridge", bridge.TABLE)
     for parent, chain in (("DOCKER-USER", fw.FORWARD_CHAIN), ("INPUT", fw.INPUT_CHAIN)):
         if fw.iptables("-S", chain, check=False).returncode:
             continue
@@ -122,6 +125,7 @@ def main():
                 "Fixture network already exists")
     for chain in (fw.FORWARD_CHAIN, fw.INPUT_CHAIN):
         require(fw.iptables("-S", chain, check=False).returncode != 0, "Firewall chain already exists")
+    require(bridge._table(missing=True) is None, "Bridge firewall table already exists")
     # Download the fixture image before enforcement; never expose secrets.
     subprocess.run(["docker", "pull", IMAGE], check=True)
     with tempfile.TemporaryDirectory() as root, socket.socket() as listener:
@@ -164,9 +168,22 @@ def main():
             else:
                 raise AssertionError("Missing firewall jump accepted")
             fw.apply()
+            bridge.nft("delete", "table", "bridge", bridge.TABLE)
+            try:
+                fw.verify()
+            except fw.InstallError:
+                print("PASS: missing bridge firewall table is detected", flush=True)
+            else:
+                raise AssertionError("Missing L2 firewall accepted")
+            fw.apply()
             create_host()
             checks(private_ip, published, local_port)
             print("PASS: isolation verified again after recreation and reconciliation", flush=True)
+        except BaseException:
+            for chain in (fw.FORWARD_CHAIN, fw.INPUT_CHAIN):
+                print(fw.iptables("-vnL", chain, check=False).stdout, flush=True)
+            print(bridge.nft("list", "table", "bridge", bridge.TABLE, check=False).stdout, flush=True)
+            raise
         finally:
             for name in (HOST, CORE, MANAGER, PRIVATE):
                 docker("rm", "-f", name, check=False)
