@@ -175,7 +175,11 @@ Add `--restart-docker` only in that dedicated VM to exercise daemon restart
 and both physical intents. This test provisions the real pinned image and
 Core/Manager, uses local digest approval and real private Gateway MCP calls,
 checks state/grants across update and physical restart, and cleans up the
-owned disposable project. Its fixture preparation is intentionally pre-seeded;
-it is not evidence of live third-party recipe builds. Full VM reboot must be
-orchestrated externally, and resource/cutover/rollback measurements remain
-separate acceptance work.
+owned disposable project.
+
+- Pre-seeded fixtures cover lifecycle, deferred update, failed cutover and rollback.
+- Pinned [public Git fixture](https://github.com/onogai/agent-switchboard-shared/tree/test/mcp-host-git-fixture)
+  covers actual checkout, isolated Python dependencies, HTTP/stdio, failed preparation,
+  update and reinstall through the normal approved pipeline.
+- Third-party compatibility, crash injection, VM reboot and resource measurements
+  remain separate acceptance work.

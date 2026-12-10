@@ -2,8 +2,9 @@
 
 Requires a trusted local checkout containing the pinned private Host source.
 Never run this harness on a retained/production daemon. Fixture app artifacts
-are pre-seeded only for deterministic tests; live recipe dependency builds,
-VM reboot, crash injection and performance acceptance are separate checks.
+are pre-seeded for lifecycle/fault tests; a separate scenario runs real Git
+checkout and dependency installation. Third-party compatibility, VM reboot,
+crash injection and performance acceptance are separate checks.
 """
 import argparse
 import json
@@ -103,7 +104,7 @@ def wait_for(predicate, seconds=100):
     raise AssertionError("Trusted operation or runtime transition did not complete")
 
 
-def wait_operation(id, expected="succeeded"):
+def wait_operation(id, expected="succeeded", seconds=100):
     def done():
         op = manage("inspect", id)
         if op["status"] == expected:
@@ -111,7 +112,7 @@ def wait_operation(id, expected="succeeded"):
         if op["status"] in ("succeeded", "failed", "cancelled", "rejected", "deferred"):
             raise AssertionError(f"Expected {expected}: {op['status']} {op['outcome']}")
         return None
-    return wait_for(done)
+    return wait_for(done, seconds=seconds)
 
 
 def lifecycle(action, target=None):
@@ -227,6 +228,60 @@ def logical_lifecycle():
     print("PASS: uninstall/reinstall retained data, endpoint and grants", flush=True)
 
 
+# Public test-only branch in Shared, not a production dependency.
+GIT_FIXTURE_REPO = "https://github.com/onogai/agent-switchboard-shared.git"
+GIT_FIXTURE_V1 = "7aff1a3cf9f531dce890975aa03c75a0b8f76242"
+GIT_FIXTURE_V2 = "6be3407190ac34c96080113ef2abb5993550b7ba"
+
+
+def git_version(target, revision, transport, action, *, expected="succeeded"):
+    recipe = {"repository": GIT_FIXTURE_REPO, "commit": revision,
+              "recipe": "python-requirements", "transport": transport,
+              "command": ["python", "${APP_DIR}/mcp_fixture.py"],
+              "env": {"FIXTURE_TRANSPORT": "stdio" if transport == "stdio" else "streamable-http"}}
+    manage("recipe-put", target, body=recipe)
+    request = manage("request", action, target, "--recipe", target)
+    require(request["status"] == "pending", "Expected independent approval")
+    # No prepared directory, dependency injection, seed or Git credentials.
+    manage("approve", request["id"], "--digest", request["digest"])
+    result = wait_operation(request["id"], expected, seconds=240)
+    if expected == "succeeded":
+        app = request["snapshot"]["plan"]["working_directory"]
+        actual = command("docker", "exec", container(HOST_SERVICE), "git", "-C", app, "rev-parse", "HEAD")
+        require(actual.stdout.strip() == revision, "Installed Git checkout differs from approved revision")
+        require(manage("inspect-installation", target)["commit"] == revision, "Registry commit differs")
+    return result
+
+
+def git_installation():
+    for target, transport in (("githttp", "http"), ("gitstdio", "stdio")):
+        git_version(target, GIT_FIXTURE_V1, transport, "install")
+        grant(target)
+        call_tool(target, "v1:1")
+    old = manage("inspect-installation", "githttp")
+    failed = git_version("githttp", "0"*40, "http", "update", expected="failed")
+    require("no uncommitted cutover to recover" in failed["outcome"],
+            "Failed Git preparation reached cutover: " + str(failed["outcome"]))
+    require(manage("inspect-installation", "githttp")["deployment"] == old["deployment"],
+            "Failed preparation altered deployment marker or gate")
+    call_tool("githttp", "v1:2")
+    git_version("githttp", GIT_FIXTURE_V2, "http", "update")
+    require(manage("inspect-installation", "githttp")["endpoint"] == old["endpoint"],
+            "Git update changed endpoint")
+    call_tool("githttp", "v2:3")
+    call_tool("gitstdio", "v1:2")
+    request = manage("request", "uninstall", "githttp")
+    manage("approve", request["id"], "--digest", request["digest"])
+    wait_operation(request["id"])
+    denied("githttp")
+    git_version("githttp", GIT_FIXTURE_V2, "http", "install")
+    require(manage("inspect-installation", "githttp")["endpoint"] == old["endpoint"],
+            "Git reinstall changed endpoint")
+    call_tool("githttp", "v2:4")
+    print("PASS: actual public Git checkout, isolated dependency install, both transports, "
+          "failed preparation, update and reinstall with retained state/grants", flush=True)
+
+
 def network_checks():
     row = containers.owned(core.STATE)[HOST_SERVICE]
     containers.verify_container(row, containers.image(), core.STATE, running=True)
@@ -315,6 +370,7 @@ def main():
             call_tool("stdiofixture", "v1:3")
             network_checks()
             logical_lifecycle()
+            git_installation()
             if args.restart_docker:
                 daemon_restart()
                 core.start_services()
