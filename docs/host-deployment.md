@@ -1,0 +1,136 @@
+# MCP Host deployment (MVP)
+
+**Implementation in progress. Do not deploy this branch to production.**
+See the independent Host revision 5 brief and the implementation report
+before accepting its security boundary.
+
+## Local prerequisites
+
+- Rootful local Linux Docker Engine, Compose v2, no Docker live-restore.
+  Run the Installer inside the Linux VM when using Lima; a remote Docker
+  socket on macOS cannot enforce the daemon host's firewall.
+- A non-root operator with Docker access and noninteractive host firewall
+  privileges (`sudo -n` for iptables and nftables). Enable kernel modules
+  `br_netfilter` and `nf_conntrack_bridge` and
+  `net.bridge.bridge-nf-call-iptables=1`. The Installer checks prerequisites
+  and never changes global firewall/sysctl defaults.
+- Docker iptables backend with DOCKER-USER as the first FORWARD rule, plus
+  nftables bridge-family support. This combination is intentional: real
+  testing showed same-bridge traffic can bypass DOCKER-USER despite the
+  global bridge-netfilter sysctl.
+- Reserved IPv4 subnet 172.31.240.0/28, bridge `sb-mcp-host` and network
+  `switchboard-mcp-host`. If this overlaps an existing route/network,
+  provisioning fails closed. IPv6 is disabled for this network/container.
+- Public HTTP(S) and explicitly configured public DNS 1.1.1.1/9.9.9.9.
+  Other outbound ports are not supported in this MVP. Local routed prefixes
+  are snapshotted at reconciliation; re-run local reconciliation if routing
+  or firewall configuration changes. Do not use a privileged firewall reload
+  that removes the owned rules while Host is running.
+
+## Pinned image and physical lifecycle
+
+The separate Host repository is currently private and its release image
+has not been published. Build the exact Core-pinned revision from a trusted
+local checkout (the checkout may be on another branch as long as it contains
+the pinned commit):
+
+```sh
+./switchboard host build /absolute/path/to/agent-switchboard-mcp-host
+./switchboard install
+./switchboard host status
+```
+
+The build archives the exact commit, not the working tree, and checks the
+byte-identical recipe planner before running Docker build. The image tag
+contains the commit; the Installer verifies the revision label and exact
+local immutable image ID before starting the container. A release must pin
+its published image digest; no release registry publication is done by
+this development branch. No GitHub token is passed to the Host build or
+runtime. Missing image or unsupported firewall leaves Core/Manager usable
+and Host unavailable, with a diagnostic.
+
+```sh
+./switchboard host stop
+./switchboard host start
+./switchboard host status
+./switchboard host manage runtime-status
+./switchboard host manage lifecycle enable
+```
+
+Physical start/stop/status and logical runtime activation are deliberately
+separate. State root layout:
+
+- `core/`: existing trusted Core/Manager bind mount including operation
+  journal and the Installer's last physical observation.
+- `mcp-host/`: Host-only app directories, dependencies, state and logs.
+- `host-container.json`: Installer-owned desired physical lifecycle,
+  outside the writable Host tree. Fresh intent defaults to running.
+- `host-installer.lock`: serialize physical lifecycle operations.
+
+The normal Core Compose up targets Core and Manager only. Host is a
+profile-scoped, separately mounted infrastructure service. The Installer
+creates it stopped, attaches the owned trusted Core/Manager containers to
+the dedicated network, verifies container/image/network/firewall contracts,
+and only then starts the verified ID. No Docker socket, Core state, secrets
+or published ports in the Host. No Docker privileges in application containers.
+
+## Reboot and daemon restart
+
+The chosen fail-closed MVP design uses `restart: "no"`, not a root systemd
+unit executing a mutable checkout. Docker live-restore is unsupported.
+After a daemon/VM reboot or physical crash the Host does not autonomously
+start. Core/Manager retain their ordinary restart behavior.
+
+- For desired running Host: use `./switchboard up` or
+  `./switchboard host start` after the trusted Linux firewall is available.
+- For deliberately stopped Host: `./switchboard up` preserves that choice;
+  only an explicit `host start` changes it.
+- Every managed physical start begins passive, even if the previous runtime
+  was active. Installer verifies passive startup and writes a new trusted
+  boot observation. The existing Gateway worker fences old admissions,
+  recovers interrupted work by Registry marker, selects authoritative
+  versions and restores persistent logical activation intent before opening
+  eligible gates. No dependency replay and no second worker.
+- Manager shows last confirmed physical stop separately from unreachable
+  runtime. Only a trusted local observation can confirm the stop.
+
+This is deliberately not automatic Host startup after reboot. It trades a
+local reconciliation command for an enforceable fail-closed boundary, as
+permitted by revision 5. Real daemon/VM restart tests are mandatory before
+acceptance; do not infer them from the Compose restart policy.
+
+## Firewall ownership
+
+Installer owns `SB-MCP-HOST-FWD` in DOCKER-USER,
+`SB-MCP-HOST-IN` in INPUT, and `table bridge sb_mcp_host` with
+its explicit forwarding hook. The fixed Host IP is 172.31.240.2;
+trusted peer IPs are .3 and .4. Only peer-initiated TCP management (8099)
+and reserved MCP ports (8100–8999) and corresponding established replies
+are permitted on the bridge. Host-initiated private/host/published/DNAT
+access is dropped. Routed public HTTP(S) and controlled DNS are allowed;
+unrelated traffic returns to existing policies. No flushing of Docker
+chains or modifying global firewall policies.
+
+Rule ordering, exact owned rules, topology, rootful Docker, disabled
+live-restore, container settings and pinned image must verify before start.
+The same-bridge nftables filter is independent of routed iptables enforcement.
+If enforcement cannot be verified, Host stays stopped. `host status` and
+`doctor` stop an owned running Host whose enforcement fails verification.
+This is not a continuous defense against a trusted root operator changing
+firewall policy or Docker configuration outside Installer.
+
+## Integration tests
+
+`tests/integration/host_firewall.py` runs real traffic checks on a
+disposable Docker daemon, including same-bridge, private add-on, host and
+published ports, allowed inbound, public HTTPS, missing rules and recreation.
+The public Core PR workflow uses GitHub-hosted runners only. The test image
+is a small fixture, not the actual private MCP Host image. Never run on a
+production Docker daemon.
+
+`tests/integration/host_deployment.py` is the complementary real two-repo
+integration harness for a trusted disposable Lima VM and a local checkout
+containing the pinned private Host source. It must not be run automatically
+on the home runner from public PR code. Run from the trusted branch checkout
+with the documented explicit opt-in. The reboot acceptance still requires
+external VM stop/start and independent verification of the retained state.
