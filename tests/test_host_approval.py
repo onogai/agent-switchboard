@@ -90,6 +90,12 @@ class HostApprovalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("pending", self.store.get_operation(op["id"])["status"])
         self.assertEqual(401, (await self.decision(op, headers)).status_code)
 
+    async def test_invalid_recipe_returns_400(self):
+        headers = await self.csrf()
+        for recipe in ({**RECIPE, "recipe": []}, {**RECIPE, "env": {"CUSTOM": "${UNKNOWN}"}}):
+            response = await self.client.put("/admin/api/host/recipes/example", json=recipe, headers=headers)
+            self.assertEqual(400, response.status_code, response.text)
+
     async def test_local_human_same_request_and_reject(self):
         op = await self.create(await self.csrf())
         service = HostManagement(self.app.state.registry)

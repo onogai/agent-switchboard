@@ -179,8 +179,8 @@ class OperationStore:
     def create_request(self, action, target, recipe_id=None, *, plan_builder=None):
         """Reserve a stable logical ID and snapshot the exact requested recipe.
 
-        Registry separately reserves ownership and a port before backend execution.
-        The service validates the full snapshot before displaying/authorizing it.
+        The trusted management service supplies plan_builder to reserve the exact
+        Registry endpoint and bind the rendered plan into the same snapshot.
         """
         _id(target)
         if action not in ("install", "update", "uninstall"):

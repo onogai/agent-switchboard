@@ -12,9 +12,25 @@ from .host_operations import OperationStore, OperationError
 
 def render_reserved_plan(recipe, target, version, port):
     # Fixed paths inside the versioned Host image, not Core filesystem paths.
-    return recipes.render_installation_plan(
-        recipe, app_dir=PurePosixPath("/data/apps") / (target + "-" + version),
-        state_dir=PurePosixPath("/data/state") / target, port=port)
+    try:
+        return recipes.render_installation_plan(
+            recipe, app_dir=PurePosixPath("/data/apps") / (target + "-" + version),
+            state_dir=PurePosixPath("/data/state") / target, port=port)
+    except (TypeError, KeyError) as exc:
+        raise OperationError("Invalid recipe field or environment substitution") from exc
+
+
+def render_uninstall_plan(registry, store, target):
+    state = hd.get_deployment(registry._connect, target)
+    if state["committed_version"] is None:
+        raise OperationError("No committed installation to uninstall")
+    installed = store.get_operation(state["committed_operation"])["snapshot"]
+    return {"action": "uninstall", "target": target,
+            "version": state["committed_version"],
+            "endpoint": hd.owned_source_config(registry._connect, target)["url"],
+            "installed_recipe": installed["recipe"],
+            "preserve": ["persistent data", "source identity", "contracts", "grants",
+                         "activation intent"]}
 
 
 class HostManagement:
@@ -29,7 +45,7 @@ class HostManagement:
         recipe = dict(recipe)
         # Recipe identity is independent from the target installation identity.
         recipe["id"] = recipe_id
-        recipes.validate_recipe(recipe)
+        render_reserved_plan(recipe, recipe_id, "0"*32, 8100)
         self.store.put_recipe(recipe_id, recipe)
         return recipe
 
@@ -46,15 +62,8 @@ class HostManagement:
 
     def _build_plan(self, action, target, operation_id, recipe):
         if action == "uninstall":
-            state = hd.get_deployment(self.registry._connect, target)
-            if state["committed_version"] is None:
-                raise OperationError("No committed installation to uninstall")
-            return {"action": "uninstall", "target": target,
-                    "version": state["committed_version"],
-                    "endpoint": hd.owned_source_config(self.registry._connect, target)["url"],
-                    "preserve": ["persistent data", "source identity", "contracts", "grants",
-                                 "activation intent"]}
-        recipes.validate_recipe(recipe)
+            return render_uninstall_plan(self.registry, self.store, target)
+        render_reserved_plan(recipe, target, operation_id, 8100)
         # Reserve the exact port and immutable app path before human review.
         # A rejected request leaves an inert, gated identity reservation.
         state = hd.reserve_source(self.registry._connect, target, recipe.get("http_path", "/mcp"))

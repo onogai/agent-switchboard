@@ -8,6 +8,7 @@ from unittest.mock import patch
 from gateway import host_deployments as hd
 from gateway.host_executor import HostExecutor
 from gateway.host_operations import OperationStore
+from gateway.host_management import HostManagement
 from gateway.registry import Registry
 
 
@@ -100,16 +101,19 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.r = Registry.provision(Path(tmp.name)/"gateway.sqlite3", private_unattended=False)
-        self.store = OperationStore(Path(tmp.name)/"host.sqlite3")
+        self.store = OperationStore.for_registry(self.r)
         self.store.provision()
         self.store.set_runtime_intent(True)
-        self.store.put_recipe("example", {"commit": "a"*40, "command": ["server"]})
+        self.management = HostManagement(self.r)
+        self.recipe = {"repository": "https://github.com/example/server.git", "commit": "a"*40,
+                       "recipe": "python-project", "transport": "stdio", "command": ["server"]}
+        self.management.put_recipe("example", self.recipe)
         self.backend = Backend()
         self.e = Executor(self.r, self.store, self.backend, readiness=.5, reconcile=1, drain=.01)
 
     def approved(self, action):
-        op = self.store.create_request(action, "example", None if action == "uninstall" else "example")
-        self.store.decide_request(op["id"], op["digest"], approve=True, actor="local-operator")
+        op = self.management.create_request(action, "example", None if action == "uninstall" else "example")
+        self.management.decide_human(op["id"], op["digest"], approve=True, actor="local-operator")
         return self.store.claim_approved_request()
 
     async def initial(self):
@@ -144,7 +148,7 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_known_incompatible_migration_blocks_rollback(self):
         old = await self.initial()
-        self.store.put_recipe("example", {"commit": "b"*40, "command": ["server"],
+        self.management.put_recipe("example", {**self.recipe, "commit": "b"*40,
                                           "migration_warning": "Irreversible schema migration"})
         op = self.approved("update")
         with patch.object(hd, "commit_candidate_marker", side_effect=RuntimeError("commit failed")):
@@ -193,6 +197,13 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         await self.backend.request("/runtime", {"enabled": True})
         self.assertTrue(await self.e.verify_authoritative_version("example"))
         self.assertTrue(self.granted())
+
+    async def test_unrendered_internal_request_never_executes(self):
+        op = self.store.create_request("install", "example", "example")
+        self.store.decide_request(op["id"], op["digest"], approve=True, actor="local-operator")
+        await self.e.execute(self.store.claim_approved_request())
+        self.assertEqual(self.store.get_operation(op["id"])["status"], "failed")
+        self.assertFalse(any(path == "/prepare" for path, _ in self.backend.actions))
 
     async def test_preparation_failure_leaves_old_live(self):
         old = await self.initial()

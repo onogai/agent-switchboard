@@ -12,7 +12,7 @@ from fastmcp import Client
 
 from . import discovery, host_deployments as hd
 from .host_backend import HostBackend, HostError
-from .host_management import render_reserved_plan
+from .host_management import render_reserved_plan, render_uninstall_plan
 
 log = logging.getLogger(__name__)
 
@@ -166,7 +166,7 @@ class HostExecutor:
                 recipe = op["snapshot"]["recipe"]
                 reserved = await asyncio.to_thread(hd.reserve_source, self.connect, target,
                                                     recipe.get("http_path", "/mcp"))
-                if "plan" in op["snapshot"] and op["snapshot"]["plan"] != render_reserved_plan(
+                if op["snapshot"].get("plan") != render_reserved_plan(
                         recipe, target, version, reserved["port"]):
                     raise HostError("Approved recipe plan no longer matches pinned execution semantics")
                 if op["phase"] != "prepared":
@@ -188,6 +188,9 @@ class HostExecutor:
                     return
             else:
                 reserved = await asyncio.to_thread(hd.get_deployment, self.connect, target)
+                if op["snapshot"].get("plan") != await asyncio.to_thread(
+                        render_uninstall_plan, self.registry, self.store, target):
+                    raise HostError("Approved uninstall plan no longer matches committed installation")
             previous = reserved["committed_version"]
             # Persist the Registry intent before the process can be changed.
             state = await self.admission.begin_cutover(target, op["id"], version)
