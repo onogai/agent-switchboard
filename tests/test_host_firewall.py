@@ -55,7 +55,7 @@ class HostFirewallTests(unittest.TestCase):
         from types import SimpleNamespace
         import json
         rows = [{"dst": "default"}, {"dst": "172.20.0.0/16"},
-                {"dst": "172.31.240.0/28"}, {"dst": "8.8.8.0/24"}]
+                {"dst": "10.253.240.0/28"}, {"dst": "8.8.8.0/24"}]
         with patch.object(fw, "command", return_value=SimpleNamespace(stdout=json.dumps(rows))):
             self.assertEqual(fw.local_routes(), ("8.8.8.0/24",))
-            self.assertIn("172.31.240.0/28", fw.local_routes(include_covered=True))
+            self.assertIn("10.253.240.0/28", fw.local_routes(include_covered=True))

@@ -44,7 +44,7 @@ def reserved_endpoint(url):
         except ValueError:
             # Linux also accepts shortened, integer and hexadecimal IPv4.
             address = ipaddress.IPv4Address(socket.inet_aton(host))
-        return str(getattr(address, "ipv4_mapped", None) or address) == "172.31.240.2"
+        return str(getattr(address, "ipv4_mapped", None) or address) == "10.253.240.2"
     except (ValueError, OSError):
         return False
 

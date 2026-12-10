@@ -68,7 +68,7 @@ class HostDeploymentTests(unittest.TestCase):
             "http://mcp-host:8100/mcp", "http://MCP-HOST.:8100/mcp",
             "http://mcp_host:8100/mcp", "http://agent-switchboard-mcp_host-1:8100/mcp",
             f"http://{HOST_IP}:8100/mcp", f"http://[::ffff:{HOST_IP}]:8100/mcp",
-            "http://0xac1ff002:8100/mcp", "http://mcp%2dhost:8100/mcp",
+            "http://0x0afdf002:8100/mcp", "http://mcp%2dhost:8100/mcp",
             "http://mcp-host:8099/",
             f"http://mcp-host.{NETWORK}:8100/mcp",
             f"http://MCP-HOST.{NETWORK.upper()}.:8100/mcp",
