@@ -35,7 +35,9 @@ def reserved_endpoint(url):
         return False
     try:
         host = unquote(urlsplit(url).hostname or "").lower().rstrip(".")
-        if host in {"mcp-host", "mcp_host", "agent-switchboard-mcp_host-1"}:
+        # Docker DNS also resolves aliases qualified with the connected network.
+        if host.removesuffix(".switchboard-mcp-host") in {
+                "mcp-host", "mcp_host", "agent-switchboard-mcp_host-1"}:
             return True
         try:
             address = ipaddress.ip_address(host)

@@ -681,6 +681,13 @@ def network_checks(*, extended=False):
                         "/proc/sys/net/ipv6/conf/" + scope + "/disable_ipv6").stdout.strip() == "1",
                 "IPv6 enabled in actual Host image")
     if extended:
+        qualified = "mcp-host." + NETWORK
+        command("docker", "exec", container("mcp"), "python", "-c",
+                "import socket, sys; from gateway.host_deployments import reserved_endpoint; "
+                "assert socket.gethostbyname(sys.argv[1]) == sys.argv[2]; "
+                "assert reserved_endpoint('http://' + sys.argv[1] + ':8100/mcp')",
+                qualified, HOST_IP)
+        print("PASS: actual Gateway resolves and reserves network-qualified Host alias", flush=True)
         private_network_checks(row["Id"])
     command("docker", "exec", row["Id"], "python", "-c",
             "import urllib.request; assert urllib.request.urlopen('https://example.com',timeout=12).status==200")
