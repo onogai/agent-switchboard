@@ -15,6 +15,11 @@ _APPROVAL_FILTER = (
     "AND t.status='active' AND (t.parent_id IS NULL OR parent.status='active')"
 )
 _PRESENT_FILTER = _APPROVAL_FILTER + " AND (" + _EFFECTIVE_PRESENT + ")=1"
-_EXECUTABLE_FILTER = _PRESENT_FILTER + (
+# Ordinary registrations in the reserved namespace are never executable,
+# including retained aliases created by an earlier Core version.
+_HOST_SOURCE_FILTER = (
     " AND NOT EXISTS (SELECT 1 FROM host_deployments hd WHERE hd.source_id=s.id AND hd.gate_closed=1)"
+    " AND (NOT host_endpoint_reserved(s.url) OR EXISTS "
+    "(SELECT 1 FROM host_deployments hd WHERE hd.source_id=s.id))"
 )
+_EXECUTABLE_FILTER = _PRESENT_FILTER + _HOST_SOURCE_FILTER

@@ -62,6 +62,59 @@ class HostDeploymentTests(unittest.TestCase):
         with self.assertRaises(RegistryError):
             self.r.rebind_source("example", self.source()["url"], "http://other.test/mcp", ["status"])
 
+    def test_reserved_host_namespace_cannot_be_registered_or_rebound(self):
+        from installer.host_contract import HOST_IP
+        urls = [
+            "http://mcp-host:8100/mcp", "http://MCP-HOST.:8100/mcp",
+            "http://mcp_host:8100/mcp", "http://agent-switchboard-mcp_host-1:8100/mcp",
+            f"http://{HOST_IP}:8100/mcp", f"http://[::ffff:{HOST_IP}]:8100/mcp",
+            "http://0xac1ff002:8100/mcp", "http://mcp%2dhost:8100/mcp",
+            "http://mcp-host:8099/",
+        ]
+        self.r.set_source("foreign", url="http://example.test/mcp")
+        for installed in (False, True):
+            if installed:
+                self.initial()
+            for url in urls:
+                with self.subTest(installed=installed, url=url):
+                    with self.assertRaisesRegex(RegistryError, "namespace is reserved"):
+                        self.r.set_source("alias", url=url)
+                    with self.assertRaisesRegex(RegistryError, "namespace is reserved"):
+                        self.r.set_source("foreign", url=url)
+                    with self.assertRaisesRegex(RegistryError, "namespace is reserved"):
+                        self.r.rebind_source("foreign", "http://example.test/mcp", url, ["status"])
+        self.assertIsNotNone(self.r.public_tool("example_status", "interactive"))
+        self.r.set_source("external", url="https://mcp-host.example.com/mcp")
+        self.assertIsNotNone(self.r.enabled_source_config("external"))
+
+    def test_retained_alias_is_fenced_before_and_during_cutover(self):
+        self.r.set_source("alias", url="http://example.test/mcp")
+        source = self.r.enabled_source_config("alias")
+        self.assertTrue(self.r._store_discovery(source, [descriptor()]))
+        self.r.set_tool("alias/status", {"review": True, "grants": ["interactive"]})
+        self.assertIsNotNone(self.r._execution_row("alias/status", "interactive"))
+        # Simulate a registration retained from older Core code.
+        with self.r._connect() as db:
+            db.execute("UPDATE sources SET url='http://mcp-host:8100/mcp' WHERE id='alias'")
+        with self.assertRaisesRegex(RegistryError, "Remove or rebind"):
+            self.reserve()
+        self.assertIsNone(self.r._execution_row("alias/status", "interactive"))
+        self.assertEqual(self.r._refresh_sources({"alias"}), [])
+        self.r.set_source("alias", url="http://example.test/mcp")
+        self.assertTrue(self.r._store_discovery(self.r.enabled_source_config("alias"), [descriptor()]))
+        self.r.set_tool("alias/status", {"review": True, "grants": ["interactive"]})
+        self.assertIsNotNone(self.r._execution_row("alias/status", "interactive"))
+        self.initial()
+        with self.r._connect() as db:
+            db.execute("UPDATE sources SET url='http://mcp-host:8100/mcp' WHERE id='alias'")
+            alias = dict(db.execute("SELECT * FROM sources WHERE id='alias'").fetchone())
+        self.begin("b")
+        self.assertIsNone(self.r.public_tool("alias_status", "interactive"))
+        self.assertIsNone(self.r._execution_row("alias/status", "interactive"))
+        self.assertIsNone(self.r.enabled_source_config("alias"))
+        self.assertEqual(self.r._refresh_sources({"alias"}), [])
+        self.assertFalse(self.r._store_discovery(alias, [descriptor(["id"])]))
+
     def test_atomic_commit_and_stale_discovery(self):
         previous = self.initial()
         self.assertIsNotNone(self.r.public_tool("example_status", "interactive"))

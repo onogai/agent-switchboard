@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .access import _EXECUTABLE_JOINS, _APPROVAL_FILTER, _PRESENT_FILTER, _EXECUTABLE_FILTER
-from .host_deployments import SCHEMA as HOST_DEPLOYMENTS_SCHEMA
+from .host_deployments import SCHEMA as HOST_DEPLOYMENTS_SCHEMA, reserved_endpoint
 from .registry_errors import RegistryError, RegistryAccessDenied
 from .upstream_auth import UpstreamCredentialError, decrypt_token, encrypt_token
 from .secret_store import load_oauth
@@ -65,6 +65,7 @@ class RegistryStorage:
         self.require_database()
         connection = sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True, timeout=10)
         connection.row_factory = sqlite3.Row
+        connection.create_function("host_endpoint_reserved", 1, reserved_endpoint, deterministic=True)
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("PRAGMA busy_timeout=10000")
         return connection

@@ -4,8 +4,11 @@ Internal trusted executor API. No generic source-management route may change
 these records. Actual process admission/drain and verified recovery are the
 responsibility of the Gateway operation executor.
 """
+import ipaddress
 import re
+import socket
 from contextlib import closing
+from urllib.parse import unquote, urlsplit
 
 from .registry_errors import RegistryError, RegistryConflict
 
@@ -24,6 +27,30 @@ CREATE TABLE host_deployments (
     saved_enabled INTEGER CHECK(saved_enabled IN (0,1))
 )
 """
+
+# The Installer reserves these names and the address for the managed Host.
+# Do not resolve external DNS or turn this into a general SSRF policy.
+def reserved_endpoint(url):
+    if not url:
+        return False
+    try:
+        host = unquote(urlsplit(url).hostname or "").lower().rstrip(".")
+        if host in {"mcp-host", "mcp_host", "agent-switchboard-mcp_host-1"}:
+            return True
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            # Linux also accepts shortened, integer and hexadecimal IPv4.
+            address = ipaddress.IPv4Address(socket.inet_aton(host))
+        return str(getattr(address, "ipv4_mapped", None) or address) == "172.31.240.2"
+    except (ValueError, OSError):
+        return False
+
+
+def require_ordinary_endpoint(url):
+    if reserved_endpoint(url):
+        raise RegistryConflict("MCP Host endpoint namespace is reserved")
+
 
 # Query in a transaction with the source mutation. The FK is intentionally
 # not cascading: owned source identity survives uninstall.
@@ -46,6 +73,9 @@ def reserve_source(connect, source_id, http_path):
             return dict(row)
         if db.execute("SELECT 1 FROM sources WHERE id=?", (source_id,)).fetchone():
             raise RegistryConflict("Host identity conflicts with an existing source")
+        if db.execute("SELECT 1 FROM sources s WHERE host_endpoint_reserved(s.url) "
+                      "AND NOT EXISTS (SELECT 1 FROM host_deployments hd WHERE hd.source_id=s.id)").fetchone():
+            raise RegistryConflict("Remove or rebind ordinary sources using the MCP Host endpoint namespace")
         used = {r[0] for r in db.execute("SELECT port FROM host_deployments")}
         port = next((p for p in range(8100, 9000) if p not in used), None)
         if port is None:

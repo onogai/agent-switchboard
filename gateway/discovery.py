@@ -108,7 +108,7 @@ def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, depl
             db.execute(f"PRAGMA busy_timeout={max(1, min(10000, int(remaining*1000)))}")
             db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
         db.execute("BEGIN IMMEDIATE")
-        current = db.execute("SELECT revision,enabled,trusted FROM sources WHERE id=?", (source_id,)).fetchone()
+        current = db.execute("SELECT revision,enabled,trusted,url FROM sources WHERE id=?", (source_id,)).fetchone()
         if current is None:
             return False
         owned = host_deployments.find_owned_source(db, source_id)
@@ -123,6 +123,7 @@ def store_discovery(connect, source, tools, *, upstream_instructions=UNSET, depl
             if not host_deployments.matches_pending_candidate(owned, deployment) or current["trusted"] != 0:
                 return False
         elif (not current["enabled"]
+              or (owned is None and host_deployments.reserved_endpoint(current["url"]))
               or ("revision" in source and current["revision"] != source["revision"])
               or (owned is not None and (owned["gate_closed"] or "revision" not in source))):
             # Ordinary discovery cannot publish a gated candidate, even if it

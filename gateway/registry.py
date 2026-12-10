@@ -32,7 +32,7 @@ from .host_admission import HostAdmission
 from .activity import Activity, TASK_ID
 from .contracts import _json, _compatible  # Retain the existing compatibility import.
 from .upstream_config import ConfigError, validate_url
-from .access import _EXECUTABLE_JOINS, _EXECUTABLE_FILTER
+from .access import _EXECUTABLE_JOINS, _EXECUTABLE_FILTER, _HOST_SOURCE_FILTER
 from .storage import (RegistryStorage, PROFILES, create_database, profile_token_digest,
                       stored_profile_token, _now, audit)
 
@@ -525,6 +525,8 @@ class Registry:
                 db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
             hosted = host_deployments.find_owned_source(db, source_id)
+            if hosted is None and (url is not None or enabled is True):
+                host_deployments.require_ordinary_endpoint(url if url is not None else (row["url"] if row else None))
             if hosted is not None and (
                     (url is not None and url != row["url"]) or auth_type not in (None, "none")
                     or bearer_token is not None or (trusted is not _UNSET and trusted is not False)
@@ -704,6 +706,7 @@ class Registry:
             validate_url(new_url)
         except ConfigError as exc:
             raise RegistryError(str(exc)) from exc
+        host_deployments.require_ordinary_endpoint(new_url)
         if old_url == new_url:
             raise RegistryError("The target endpoint is identical to the current endpoint")
         if (not isinstance(candidate_tools, list) or not 1 <= len(candidate_tools) <= 100
@@ -758,9 +761,7 @@ class Registry:
         """Internal connection configuration, including encrypted credentials."""
         with closing(self._connect()) as db:
             row = db.execute(
-                "SELECT s.* FROM sources s WHERE id=? AND enabled=1 "
-                "AND NOT EXISTS (SELECT 1 FROM host_deployments hd "
-                "WHERE hd.source_id=s.id AND hd.gate_closed=1)", (source_id,)
+                "SELECT s.* FROM sources s WHERE id=? AND enabled=1" + _HOST_SOURCE_FILTER, (source_id,)
             ).fetchone()
         return dict(row) if row is not None else None
 
@@ -793,9 +794,7 @@ class Registry:
 
     def _refresh_sources(self, source_ids):
         with closing(self._connect()) as db:
-            return [dict(row) for row in db.execute("SELECT s.* FROM sources s WHERE enabled=1 "
-                                                   "AND NOT EXISTS (SELECT 1 FROM host_deployments hd "
-                                                   "WHERE hd.source_id=s.id AND hd.gate_closed=1)")
+            return [dict(row) for row in db.execute("SELECT s.* FROM sources s WHERE enabled=1" + _HOST_SOURCE_FILTER)
                     if source_ids is None or row["id"] in source_ids]
 
     async def refresh(self, source_ids: set[str] | None = None):
