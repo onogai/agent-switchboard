@@ -85,6 +85,56 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
                 if not task.done():
                     await task
 
+    async def test_direct_catalog_and_variant_share_cutover_drain(self):
+        variant = self.r.create_variant("example/status", public_name="example_variant",
+                                        description="Read fixture status",
+                                        input_schema={"type": "object", "properties": {}}, fixed_args={})
+        self.r.set_grant(variant["id"], "interactive", True)
+        direct = self.r.public_tool("example_status", "interactive", direct=True)
+        variant_tool = self.r.public_tool("example_variant", "interactive", direct=True)
+        self.r.set_source("example", discovery_mode="catalog")
+        wrapper = self.r.public_tool("sb_catalog_example_call", "interactive")
+        self.assertIsNotNone(direct)
+        self.assertIsNotNone(variant_tool)
+        self.assertIsNotNone(wrapper)
+        calls = [(direct, {}), (variant_tool, {}),
+                 (wrapper, {"name": "example_status", "arguments": {}})]
+        entered, release = asyncio.Event(), asyncio.Event()
+        admitted = []
+
+        async def invoke(row, *args, **kwargs):
+            from fastmcp.tools import ToolResult
+            admitted.append(row["id"])
+            if len(admitted) == 3:
+                entered.set()
+            await release.wait()
+            return ToolResult(content=[])
+
+        with patch.object(dispatch, "_execute_row", side_effect=invoke):
+            tasks = [asyncio.create_task(tool.run(args)) for tool, args in calls]
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                self.assertCountEqual(admitted, ["example/status", "example/status", variant["id"]])
+                state = await self.r.host_admission.begin_cutover("example", "d"*32, "d"*32)
+                # Previously obtained presentation objects cannot bypass admission.
+                for tool, args in calls:
+                    with self.assertRaises(RegistryAccessDenied):
+                        await tool.run(args)
+                await self.r.host_admission.drain_calls("example", timeout=.01)
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                self.assertTrue(all(isinstance(result, asyncio.CancelledError) for result in results))
+                self.r.set_source("example", enabled=False)
+                self.commit(state)
+                self.assertIsNone(self.r.public_tool("example_status", "interactive", direct=True))
+                self.assertIsNone(self.r.public_tool("example_variant", "interactive", direct=True))
+                self.assertIsNone(self.r.public_tool("sb_catalog_example_call", "interactive"))
+                self.r.set_source("example", enabled=True)
+                self.assertIsNotNone(self.r.public_tool("example_variant", "interactive", direct=True))
+                self.assertIsNotNone(self.r.public_tool("sb_catalog_example_call", "interactive"))
+            finally:
+                release.set()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
 
 if __name__ == "__main__":
     unittest.main()
