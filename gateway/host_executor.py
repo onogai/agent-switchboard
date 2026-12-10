@@ -58,7 +58,8 @@ class HostExecutor:
                 and isinstance(row.get("generation"), str) and isinstance(row.get("process"), dict)
                 and row["process"].get("status") == "running"
                 and row["process"].get("generation") == row["generation"]
-                and row["process"].get("version") == version)
+                and row["process"].get("version") == version
+                and type(row["process"].get("pid")) is int and row["process"]["pid"] > 0)
 
     async def _probe(self, source):
         # The endpoint and transport come from Core's Registry, never Host.
@@ -97,17 +98,16 @@ class HostExecutor:
         deadline = time.monotonic() + self.reconcile
         async with asyncio.timeout(self.reconcile):
             source, tools, instructions = await self._catalog(target)
-            async with self.lifecycle:
-                await self._verify(target, state, version, process)
-                # No asynchronous wait_for around the SQLite writer: a cancelled
-                # to_thread could otherwise commit after rollback has started.
-                # End the network timeout before entering that writer.
-                break_timeout = deadline - time.monotonic()
-                if break_timeout <= 0:
-                    raise TimeoutError("Host reconciliation deadline exceeded")
         identity = {**self._identity(state), "version": version}
         async with self.lifecycle:
-            await self._assert_intent(target)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Host reconciliation deadline exceeded")
+            async with asyncio.timeout(remaining):
+                await self._verify(target, state, version, process)
+            # Never time out the async wrapper of a running SQLite writer:
+            # it could otherwise COMMIT after rollback started. The writer
+            # enforces the deadline itself and we await its actual outcome.
             result = await asyncio.to_thread(
                 self.registry._store_discovery, source, tools,
                 upstream_instructions=instructions, deadline=deadline,
@@ -116,14 +116,12 @@ class HostExecutor:
                 raise HostError("Stale deployment observation")
 
     async def _select(self, target, version):
-        if not await self.store_active():
-            raise HostError("Host runtime is passive or disabling")
-        await self.backend.request("/select", {"id": target, "version": version})
+        await self._assert_intent(target)
+        await self.backend.request("/select", {"id": target, "version": version, "enabled": True})
         _, row = await self._row(target)
-        if row is None or row.get("version") != version or row.get("installed") is not True:
+        if (row is None or row.get("version") != version or row.get("installed") is not True
+                or row.get("enabled") is not True):
             raise HostError("Host did not select the prepared version")
-        if not row.get("enabled"):
-            await self.backend.request("/lifecycle", {"id": target, "action": "start"})
 
     async def store_active(self):
         return await asyncio.to_thread(self.store.runtime_enabled)
@@ -156,10 +154,13 @@ class HostExecutor:
 
     async def execute(self, op):
         """Execute a claimed request, including a previously prepared candidate."""
+        # Execute the immutable snapshot from trusted storage, not a caller's
+        # copy of the request. claim() checked its expected revision.
+        op = await asyncio.to_thread(self.store.get, op["id"])
+        if op["status"] != "running":
+            raise HostError("Only a claimed operation can execute")
         target, version = op["target"], op["id"]
         try:
-            if op["status"] != "running":
-                raise HostError("Only a claimed operation can execute")
             if op["action"] != "uninstall":
                 recipe = op["snapshot"]["recipe"]
                 reserved = await asyncio.to_thread(hd.reserve, self.connect, target,
@@ -196,9 +197,9 @@ class HostExecutor:
                 await self._discard(target, previous)
                 return
             await self._phase(op, "switching")
-            await self._assert_intent(target)
-            await self._select(target, version)
-            process = await self._wait_ready(target, state, version)
+            async with asyncio.timeout(self.readiness):
+                await self._select(target, version)
+                process = await self._wait_ready(target, state, version)
             await self._phase(op, "reconciling")
             await self._reconcile(target, state, version, process)
             # This is after the authoritative SQLite COMMIT, not a journal commit.
@@ -223,22 +224,20 @@ class HostExecutor:
             return True
 
         # Do not start a physically stopped or intentionally passive runtime.
-        status, row = await self._row(target)
-        active = await self.store_active()
-        enabled = await self._intent(target)
-        if not active and status["runtime"].get("enabled") is True:
-            await self.backend.request("/runtime", {"enabled": False})
-        if not enabled and row is not None and row.get("installed") and row.get("enabled"):
-            await self.backend.request("/lifecycle", {"id": target, "action": "stop"})
-        await self.backend.request("/select", {"id": target, "version": version})
-        if not enabled:
-            # The selected version is now safe for a later explicit activation,
-            # but an MCP probe is impossible. Keep this source gated.
-            return False
-        _, row = await self._row(target)
-        if row is not None and not row.get("enabled"):
-            await self.backend.request("/lifecycle", {"id": target, "action": "start"})
-        process = await self._wait_ready(target, state, version)
+        async with asyncio.timeout(self.readiness):
+            status, _ = await self._row(target)
+            active = await self.store_active()
+            individual = (await asyncio.to_thread(self.store.installation, target))["enabled"] == 1
+            if not active and status["runtime"].get("enabled") is True:
+                await self.backend.request("/runtime", {"enabled": False})
+            # Explicit intent prevents a retired/disabled record from starting
+            # unexpectedly. Global disable never overwrites individual intent.
+            await self.backend.request("/select", {"id": target, "version": version,
+                                                   "enabled": individual})
+            if not active or not individual or not status["runtime"].get("enabled"):
+                # Verification awaits an explicit lifecycle activation; gate stays closed.
+                return False
+            process = await self._wait_ready(target, state, version)
         await self._reconcile(target, state, version, process, restore=True)
         return True
 
@@ -268,6 +267,16 @@ class HostExecutor:
             # The Registry gate stays closed. Other sources must keep working.
             await self._finish(op, committed, reason + "; recovery failed; source gated: "
                                + type(exc).__name__ + ": " + str(exc)[:300])
+
+    async def verify_committed(self, target):
+        """Explicit activation/recovery path, without replay or new approval.
+
+        Caller coordinates the trusted lifecycle intent and uses the same worker.
+        The source remains blocked if readiness or reconciliation fails.
+        """
+        state = await self.admission.close(target)
+        await self.admission.drain(target, timeout=self.drain)
+        return await self._restore(target, state)
 
     async def recover_running(self):
         op = await asyncio.to_thread(self.store.running)

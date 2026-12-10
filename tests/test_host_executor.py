@@ -30,6 +30,9 @@ class Backend:
         self.actions = []
         self.active = True
         self.fail_prepare = False
+        self.fail_select = None
+        self.prepare_started = None
+        self.prepare_release = None
 
     async def status(self):
         return {"runtime": {"phase": "active" if self.active else "passive", "enabled": self.active},
@@ -43,6 +46,9 @@ class Backend:
     async def request(self, path, body, **kwargs):
         self.actions.append((path, dict(body)))
         if path == "/prepare":
+            if self.prepare_started is not None:
+                self.prepare_started.set()
+                await self.prepare_release.wait()
             if self.fail_prepare:
                 raise RuntimeError("dependency build failed")
             key = body["recipe"]["id"], body["version"]
@@ -57,8 +63,10 @@ class Backend:
         if path == "/select":
             prior = self.rows.get(target)
             version = body["version"]
+            if version == self.fail_select:
+                raise RuntimeError("Cannot restore version")
             row = {"id": target, "version": version, "generation": version,
-                   "installed": True, "enabled": prior["enabled"] if prior else True,
+                   "installed": True, "enabled": body.get("enabled", prior["enabled"] if prior else True),
                    "port": self.versions[target, version]}
             self.rows[target] = row
             self.update_process(row)
@@ -116,6 +124,58 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
 
     def granted(self):
         return self.r.public_tool("example_status", "interactive") is not None
+
+    async def test_slow_preparation_preserves_old_access(self):
+        old = await self.initial()
+        self.backend.prepare_started = asyncio.Event()
+        self.backend.prepare_release = asyncio.Event()
+        op = self.approved("update")
+        task = asyncio.create_task(self.e.execute(op))
+        try:
+            await asyncio.wait_for(self.backend.prepare_started.wait(), 2)
+            self.assertTrue(self.granted())
+            self.assertFalse(self.state()["gate_closed"])
+            self.assertEqual(self.backend.rows["example"]["version"], old["id"])
+        finally:
+            self.backend.prepare_release.set()
+            await task
+        self.assertEqual(self.store.get(op["id"])["status"], "succeeded")
+        self.assertTrue(self.granted())
+
+    async def test_failed_rollback_remains_gated(self):
+        old = await self.initial()
+        op = self.approved("update")
+        self.backend.fail_select = old["id"]
+        with patch.object(hd, "commit_candidate", side_effect=RuntimeError("commit failed")):
+            await self.e.execute(op)
+        self.assertEqual(self.store.get(op["id"])["status"], "failed")
+        self.assertIn("recovery failed", self.store.get(op["id"])["outcome"])
+        self.assertTrue(self.state()["gate_closed"])
+        self.assertFalse(self.granted())
+        self.backend.fail_select = None
+        self.assertTrue(await self.e.verify_committed("example"))
+        self.assertTrue(self.granted())
+        self.assertEqual(self.state()["committed_version"], old["id"])
+
+    async def test_recovery_while_passive_preserves_individual_intent(self):
+        old = await self.initial()
+        op = self.approved("update")
+        with patch.object(hd, "commit_candidate", side_effect=Interrupted):
+            with self.assertRaises(Interrupted):
+                await self.e.execute(op)
+        self.store.set_runtime(False)
+        await self.backend.request("/runtime", {"enabled": False})
+        await self.e.recover_running()
+        self.assertTrue(self.state()["gate_closed"])
+        row = self.backend.rows["example"]
+        self.assertEqual(row["version"], old["id"])
+        self.assertTrue(row["enabled"])
+        self.assertEqual(row["process"]["status"], "stopped")
+        self.assertTrue(self.store.installation("example")["enabled"])
+        self.store.set_runtime(True)
+        await self.backend.request("/runtime", {"enabled": True})
+        self.assertTrue(await self.e.verify_committed("example"))
+        self.assertTrue(self.granted())
 
     async def test_preparation_failure_leaves_old_live(self):
         old = await self.initial()
