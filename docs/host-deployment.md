@@ -17,7 +17,7 @@ before accepting its security boundary.
 - Docker iptables backend with a DOCKER-USER hook. The Installer inserts
   its own jump first in FORWARD, including when Tailscale precedes Docker.
   Same-bridge forwarding must be verified by actual traffic tests.
-- Reserved IPv4 subnet 172.31.240.0/28, bridge `sb-mcp-host` and network
+- Reserved IPv4 subnet 10.253.240.0/28, bridge `sb-mcp-host` and network
   `switchboard-mcp-host`. If this overlaps an existing route/network,
   provisioning fails closed. IPv6 is disabled for this network/container.
 - Public HTTP(S) and explicitly configured public DNS 1.1.1.1/9.9.9.9.
@@ -111,7 +111,7 @@ MVP acceptance scope (2026-12-10). Boot safety behavior is unchanged.
 ## Firewall ownership
 
 Installer owns `SB-MCP-HOST-FWD` at the head of FORWARD,
-`SB-MCP-HOST-IN` in INPUT. The fixed Host IP is 172.31.240.2;
+`SB-MCP-HOST-IN` in INPUT. The fixed Host IP is 10.253.240.2;
 trusted peer IPs are .3 and .4. Only peer-initiated TCP management (8099)
 and reserved MCP ports (8100–8999) and corresponding established replies
 are permitted on the bridge. Host-initiated private/host/published/DNAT

@@ -96,6 +96,22 @@ class PhysicalDeploymentTests(unittest.TestCase):
             host.start(self.root, None)
             reconcile.assert_called_once_with(self.root, None)
 
+    def test_network_avoids_standard_docker_pools_and_rejects_real_overlap(self):
+        from installer.host_contract import SUBNET
+        routes = [f"172.{n}.0.0/16" for n in range(17, 32)]
+        routes += ["192.168.1.0/24", "100.64.0.0/10"]
+        with patch.object(container, "inspect", side_effect=[None, {}]), \
+                patch.object(container, "local_routes", return_value=routes), \
+                patch.object(container, "verify_network"), patch.object(container, "docker") as docker:
+            container.ensure_network(self.root, {})
+            self.assertIn(SUBNET, docker.call_args.args)
+        with patch.object(container, "inspect", return_value=None), \
+                patch.object(container, "local_routes", return_value=routes + [SUBNET]), \
+                patch.object(container, "docker") as docker:
+            with self.assertRaisesRegex(host.InstallError, "conflicts"):
+                container.ensure_network(self.root, {})
+            docker.assert_not_called()
+
     def test_network_must_not_include_untrusted_peer(self):
         from installer.host_contract import SUBNET, GATEWAY, BRIDGE, OWNER_LABEL
         value = {"Driver": "bridge", "Scope": "local", "EnableIPv6": False, "Internal": False,
