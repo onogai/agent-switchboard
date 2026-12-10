@@ -28,6 +28,7 @@ from .upstream_auth import UpstreamCredentialError, decrypt_token, encrypt_token
 from .secret_store import load_oauth, save_oauth
 from .control_tools import register_control_tools
 from .registry_errors import RegistryError, RegistryAccessDenied, RegistryConflict
+from .host_admission import HostAdmission
 from .activity import Activity, TASK_ID
 from .contracts import _json, _compatible  # Retain the existing compatibility import.
 from .upstream_config import ConfigError, validate_url
@@ -52,6 +53,7 @@ class Registry:
         self.activity_log = Activity(self.path.with_name("activity.sqlite3"))
         self.storage = RegistryStorage(self.path, self.activity_log)
         self.storage.require_database()
+        self.host_admission = HostAdmission(self._connect)
         self.control = FastMCP("Switchboard Control")
         register_control_tools(self.control, self)
 
@@ -752,7 +754,9 @@ class Registry:
         """Internal connection configuration, including encrypted credentials."""
         with closing(self._connect()) as db:
             row = db.execute(
-                "SELECT * FROM sources WHERE id=? AND enabled=1", (source_id,)
+                "SELECT s.* FROM sources s WHERE id=? AND enabled=1 "
+                "AND NOT EXISTS (SELECT 1 FROM host_deployments hd "
+                "WHERE hd.source_id=s.id AND hd.gate_closed=1)", (source_id,)
             ).fetchone()
         return dict(row) if row is not None else None
 
@@ -890,7 +894,7 @@ class Registry:
         return await dispatch.execute(
             tool_id, profile, arguments, read_only=read_only, lookup=self._execution_row,
             control=self.control, upstream_transport=self._upstream_transport,
-            record_health=self._record_health)
+            record_health=self._record_health, admission=self.host_admission)
 
 
 def read_private_profile_token(profile_id, *, path=None, require_enabled=True):

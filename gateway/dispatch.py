@@ -124,15 +124,28 @@ def execution_row(connect, tool_id, profile):
     with closing(connect()) as db:
         return db.execute("SELECT t.*,s.kind,s.url,s.enabled,s.auth_type,s.auth_secret,s.http_get_tools,"
                          "s.status AS source_status,s.revision AS source_revision,"
+                         "EXISTS(SELECT 1 FROM host_deployments hd WHERE hd.source_id=s.id) AS host_owned,"
                          "parent.observed AS parent_observed" + _EXECUTABLE_JOINS +
                          "WHERE " + _EXECUTABLE_FILTER + " AND g.profile=? AND t.id=?",
                          (profile, tool_id)).fetchone()
 
 async def execute(tool_id, profile, arguments, *, read_only=False, lookup, control,
-                  upstream_transport, record_health):
+                  upstream_transport, record_health, admission):
     row = await asyncio.to_thread(lookup, tool_id, profile)
     if row is None:
         raise RegistryAccessDenied("Tool is unavailable for this access profile")
+    if row["host_owned"]:
+        async with admission.call(row, tool_id, profile, lookup) as current:
+            return await _execute_row(current, profile, arguments, read_only=read_only,
+                                      control=control, upstream_transport=upstream_transport,
+                                      record_health=record_health)
+    return await _execute_row(row, profile, arguments, read_only=read_only,
+                              control=control, upstream_transport=upstream_transport,
+                              record_health=record_health)
+
+
+async def _execute_row(row, profile, arguments, *, read_only, control,
+                       upstream_transport, record_health):
     if read_only and not row_read_only(dict(row)):
         raise RegistryAccessDenied("Tool is no longer explicitly read-only")
     # Health is diagnostic, not an authorization gate: attempt the actual
