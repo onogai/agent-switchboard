@@ -3,7 +3,7 @@ import argparse
 import json
 import subprocess
 import sys
-from . import install_cli, host_deployment
+from . import install_cli, host_deployment, host_container
 from .deployment_config import InstallError
 from .mcp_installer import gateway_container
 
@@ -24,7 +24,7 @@ def main(argv=None):
         if args.action == "build":
             if len(args.command) != 1:
                 parser.error("Expected exact Host Git checkout path")
-            print(host_deployment.build_image(install_cli.ROOT, args.command[0]))
+            print(host_container.build_image(install_cli.ROOT, args.command[0]))
             return 0
         if args.command:
             parser.error("Unexpected arguments")

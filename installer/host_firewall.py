@@ -5,12 +5,11 @@ are managed. Call apply() only while the managed Host is stopped.
 """
 import ipaddress
 import json
-import os
 import shlex
-import subprocess
 import sys
 
 from .deployment_config import InstallError
+from .host_command import command
 from .host_contract import BRIDGE, HOST_IP, PEERS, DNS
 
 FORWARD_CHAIN = "SB-MCP-HOST-FWD"
@@ -22,19 +21,6 @@ PRIVATE = (
     "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",
     "203.0.113.0/24", "224.0.0.0/3",
 )
-
-
-def command(*args, privileged=False, check=True):
-    prefix = ["sudo", "-n", "--"] if privileged and os.geteuid() != 0 else []
-    try:
-        result = subprocess.run([*prefix, *args], text=True, capture_output=True,
-                                timeout=20, check=False)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise InstallError("Cannot execute local firewall/network command: " + args[0]) from exc
-    if check and result.returncode:
-        raise InstallError("Firewall/network command failed: " + " ".join(args[:4])
-                           + "; verify local rootful Docker and sudo -n firewall privileges")
-    return result
 
 
 def iptables(*args, check=True):

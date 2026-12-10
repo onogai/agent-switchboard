@@ -15,7 +15,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from installer import install_cli as core, host_deployment as host, host_firewall as fw
+from installer import install_cli as core, host_deployment as host, host_firewall as fw, host_container as containers
 from installer.host_contract import GATEWAY, HOST_SERVICE, HOST_IP, NETWORK, PEERS
 from host_firewall import cleanup_firewall, connect, require
 
@@ -75,7 +75,7 @@ def command(*args, input_text=None, check=True):
 
 
 def container(service):
-    return host.owned(core.STATE)[service]["Id"]
+    return containers.owned(core.STATE)[service]["Id"]
 
 
 def manage(*args, body=None):
@@ -140,8 +140,8 @@ def call_tool(target, expected):
 
 
 def network_checks():
-    row = host.owned(core.STATE)[HOST_SERVICE]
-    host.verify_container(row, host.image(), core.STATE, running=True)
+    row = containers.owned(core.STATE)[HOST_SERVICE]
+    containers.verify_container(row, containers.image(), core.STATE, running=True)
     fw.verify()
     for service, addr in PEERS.items():
         peer = container(service)
@@ -173,8 +173,8 @@ def wait_gate(target):
 def daemon_restart():
     # Only explicit opt-in, in the dedicated disposable VM.
     subprocess.run(["sudo", "-n", "systemctl", "restart", "docker"], check=True, timeout=120)
-    wait_for(lambda: host.docker("info", check=False).returncode == 0)
-    require(not host.owned(core.STATE)[HOST_SERVICE]["State"]["Running"],
+    wait_for(lambda: containers.docker("info", check=False).returncode == 0)
+    require(not containers.owned(core.STATE)[HOST_SERVICE]["State"]["Running"],
             "Host restarted autonomously")
     print("PASS: Host did not auto-start after Docker daemon restart", flush=True)
 
@@ -186,17 +186,17 @@ def main():
     args = parser.parse_args()
     require(os.environ.get("SWITCHBOARD_TEST_HOST_DEPLOYMENT_DOCKER") == "1",
             "Explicit disposable daemon opt-in required")
-    require(not host.docker("ps", "-aq").stdout.strip(), "Docker daemon must have no containers")
-    require(not host.docker("volume", "ls", "-q").stdout.strip(), "Docker daemon must have no volumes")
-    require(host.inspect("network", NETWORK, missing=True) is None, "Host network already exists")
+    require(not containers.docker("ps", "-aq").stdout.strip(), "Docker daemon must have no containers")
+    require(not containers.docker("volume", "ls", "-q").stdout.strip(), "Docker daemon must have no volumes")
+    require(containers.inspect("network", NETWORK, missing=True) is None, "Host network already exists")
     for chain in (fw.FORWARD_CHAIN, fw.INPUT_CHAIN):
         require(fw.iptables("-S", chain, check=False).returncode != 0, "Firewall chain already exists")
-    host.verify_local_daemon()
+    containers.verify_local_daemon()
     with tempfile.TemporaryDirectory(prefix="sb-host-integration-") as root:
         core.select_state_root(root)
         core.USER_ENV = Path(root) / "unused-bootstrap.env"
         try:
-            image_id = host.build_image(core.ROOT, args.host_checkout)
+            image_id = containers.build_image(core.ROOT, args.host_checkout)
             print("Pinned image ID: " + image_id, flush=True)
             core.install()
             require(host.status(core.STATE)["observed"] == "running", "Pinned Host not started")
@@ -241,14 +241,14 @@ def main():
             # Remove only the explicitly disposable owned project, including
             # profile-scoped Host, before dropping its dedicated firewall.
             try:
-                if core.STATE.exists() and host.owned(core.STATE):
+                if core.STATE.exists() and containers.owned(core.STATE):
                     physical_stop()
                     core.run("--profile", "host-managed", "down", "-v")
             finally:
                 # Do not remove enforcement while a fixture container survives.
-                require(not host.docker("ps", "-aq").stdout.strip(), "Containers remain; retain firewall")
+                require(not containers.docker("ps", "-aq").stdout.strip(), "Containers remain; retain firewall")
                 cleanup_firewall()
-                host.docker("network", "rm", NETWORK, check=False)
+                containers.docker("network", "rm", NETWORK, check=False)
 
 
 if __name__ == "__main__":

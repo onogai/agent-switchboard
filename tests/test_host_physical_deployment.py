@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch, call
 
-from installer import host_deployment as host
+from installer import host_deployment as host, host_container as container
 from installer.host_contract import HOST_SERVICE, HOST_IP, NETWORK, PEERS
 
 
@@ -26,8 +26,8 @@ class PhysicalDeploymentTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root/"core"/"host-physical.json").read_text()), observed)
         self.assertFalse(observed["desired_running"])
         self.assertFalse((self.root/"mcp-host"/"host-container.json").exists())
-        with patch.object(host, "stop_for_reconcile"), patch.object(host, "image") as image, \
-                patch.object(host, "docker") as docker:
+        with patch.object(host, "stop_for_reconcile"), patch.object(container, "image") as image, \
+                patch.object(container, "docker") as docker:
             self.assertEqual(host.reconcile(self.root, None)["observed"], "stopped")
             image.assert_not_called()
             docker.assert_not_called()
@@ -35,10 +35,10 @@ class PhysicalDeploymentTests(unittest.TestCase):
     def test_no_start_without_firewall(self):
         peers = {service: {"Id": service, "State": {"Running": True}}
                  for service in PEERS}
-        with patch.object(host, "owned", return_value=peers), patch.object(host, "image"), \
-                patch.object(host, "verify_local_daemon"), patch.object(host, "ensure_network"), \
+        with patch.object(container, "owned", return_value=peers), patch.object(container, "image"), \
+                patch.object(container, "verify_local_daemon"), patch.object(container, "ensure_network"), \
                 patch.object(host.firewall, "apply", side_effect=host.InstallError("no firewall privilege")), \
-                patch.object(host, "attach_peers") as attach, patch.object(host, "docker") as docker:
+                patch.object(container, "attach_peers") as attach, patch.object(container, "docker") as docker:
             with self.assertRaises(host.InstallError):
                 host.reconcile(self.root, None)
             attach.assert_not_called()
@@ -50,13 +50,13 @@ class PhysicalDeploymentTests(unittest.TestCase):
         peers = {service: {"Id": service, "State": {"Running": True}}
                  for service in PEERS}
         stopped = {**peers, HOST_SERVICE: {"Id": "host", "State": {"Running": False}}}
-        with patch.object(host, "owned", side_effect=[peers, stopped]), patch.object(host, "image"), \
-                patch.object(host, "verify_local_daemon"), patch.object(host, "ensure_network"), \
-                patch.object(host.firewall, "apply"), patch.object(host, "attach_peers"), \
-                patch.object(host, "verify_container"), patch.object(host, "verify_network"), \
-                patch.object(host, "inspect"), patch.object(host, "verify_peer_addresses"), \
+        with patch.object(container, "owned", side_effect=[peers, stopped]), patch.object(container, "image"), \
+                patch.object(container, "verify_local_daemon"), patch.object(container, "ensure_network"), \
+                patch.object(host.firewall, "apply"), patch.object(container, "attach_peers"), \
+                patch.object(container, "verify_container"), patch.object(container, "verify_network"), \
+                patch.object(container, "inspect"), patch.object(container, "verify_peer_addresses"), \
                 patch.object(host, "fence"), patch.object(host.firewall, "verify", side_effect=host.InstallError("missing rule")), \
-                patch.object(host, "docker") as docker:
+                patch.object(container, "docker") as docker:
             with self.assertRaises(host.InstallError):
                 host.reconcile(self.root, lambda *args: None)
             docker.assert_not_called()
@@ -67,7 +67,7 @@ class PhysicalDeploymentTests(unittest.TestCase):
                  "IPAM": {"Config": [{"Subnet": SUBNET, "Gateway": GATEWAY}]},
                  "Options": {"com.docker.network.bridge.name": BRIDGE},
                  "Labels": {OWNER_LABEL: str(self.root)}, "Containers": {"trusted": {}}}
-        host.verify_network(self.root, value, {"trusted"})
+        container.verify_network(self.root, value, {"trusted"})
         value["Containers"]["intruder"] = {}
         with self.assertRaises(host.InstallError):
-            host.verify_network(self.root, value, {"trusted"})
+            container.verify_network(self.root, value, {"trusted"})

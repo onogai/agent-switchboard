@@ -14,7 +14,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from installer import host_firewall as fw, host_deployment as deployment
+from installer import host_firewall as fw, host_container as deployment
 from installer.host_contract import BRIDGE, DNS, GATEWAY, HOST_IP, NETWORK, OWNER_LABEL, PEERS, SUBNET
 
 IMAGE = "python:3.12-slim"
