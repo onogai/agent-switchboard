@@ -593,5 +593,9 @@
   "This installation already has an outstanding request.": "Esta instalación ya tiene una solicitud pendiente.",
   "Approval authorizes only this exact snapshot. Closing leaves the request pending in Activity.": "La aprobación autoriza solo esta versión exacta. Al cerrar, la solicitud queda pendiente en Actividad.",
   "This request is stale and cannot execute. Create a new request for the current installation.": "La solicitud está obsoleta y no puede ejecutarse. Crea una nueva para la instalación actual.",
-  "Approval requires a permitted Host start and, for installation or update, active runtime.": "La aprobación requiere un inicio permitido del Host y, para instalar o actualizar, un runtime activo."
+  "Approval requires a permitted Host start and, for installation or update, active runtime.": "La aprobación requiere un inicio permitido del Host y, para instalar o actualizar, un runtime activo.",
+  "Appearance": "Apariencia",
+  "Light": "Claro",
+  "Dark": "Oscuro",
+  "System": "Sistema"
 }

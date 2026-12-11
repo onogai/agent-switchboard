@@ -607,5 +607,9 @@
   "This installation already has an outstanding request.": "Для цієї інсталяції вже є незавершений запит.",
   "Approval authorizes only this exact snapshot. Closing leaves the request pending in Activity.": "Підтвердження дозволяє лише цей незмінний план. Після закриття запит залишиться в Activity.",
   "This request is stale and cannot execute. Create a new request for the current installation.": "Запит застарів і не може виконуватися. Створіть новий запит для поточної інсталяції.",
-  "Approval requires a permitted Host start and, for installation or update, active runtime.": "Для підтвердження потрібен дозволений запуск Host, а для встановлення чи оновлення — активний runtime."
+  "Approval requires a permitted Host start and, for installation or update, active runtime.": "Для підтвердження потрібен дозволений запуск Host, а для встановлення чи оновлення — активний runtime.",
+  "Appearance": "Оформлення",
+  "Light": "Світла",
+  "Dark": "Темна",
+  "System": "Системна"
 }

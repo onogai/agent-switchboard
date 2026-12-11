@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Link as RouterLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -11,6 +11,9 @@ import { HostPage } from './HostPage'
 import { SecurityPage } from './SecurityPage'
 import { ActivityPage } from './GatewayActivity'
 import { LanguageSwitcher } from './LanguageSwitcher'
+import { AppearanceSwitcher } from './AppearanceSwitcher'
+import { useAppearance } from './appearance'
+import { applyPanelTheme } from './panelTheme'
 
 // Vite resolves this source SVG to a /admin/assets/... URL in production.
 // The same vector source is also used as the browser favicon.
@@ -39,7 +42,7 @@ function Login() {
     <Card><CardContent sx={{ p: { xs: 2, sm: 4 } }}>
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 1, mb: 2 }}>
         <SwitchboardBrand admin />
-        <LanguageSwitcher compact />
+        <Box sx={{ display: 'flex', alignItems: 'center' }}><LanguageSwitcher compact /><AppearanceSwitcher /></Box>
       </Box>
       <Typography color="text.secondary" sx={{ mb: 3 }}>Enter your six-digit PIN.</Typography>
       <Box component="form" onSubmit={event => { event.preventDefault(); submit.mutate() }}>
@@ -58,10 +61,14 @@ function Login() {
 function ManagedAddonFrame({ panels }: { panels: AddonPanel[] }) {
   const { instance } = useParams()
   const panel = panels.find(value => value.instance === instance)
+  const { mode } = useAppearance()
+  const frame = useRef<HTMLIFrameElement>(null)
+  const path = panel ? '/admin/addon-ui/' + encodeURIComponent(panel.instance) + '/' : ''
+  useLayoutEffect(() => { if (path) applyPanelTheme(frame.current, path, mode) }, [path, mode])
   if (!panel) return <Alert severity="warning">Add-on UI not installed.</Alert>
-  return <Box component="iframe" title={panel.title}
-      src={'/admin/addon-ui/' + encodeURIComponent(panel.instance) + '/'}
-      sx={{ display: 'block', border: 0, width: '100%', height: { xs: 'calc(100dvh - 89px)', md: 'calc(100dvh - 72px)' } }} />
+  return <Box component="iframe" title={panel.title} ref={frame} src={path}
+      onLoad={() => applyPanelTheme(frame.current, path, mode)}
+      sx={{ display: 'block', border: 0, width: '100%', flex: 1, minHeight: 0, colorScheme: mode }} />
 }
 
 function Manager({ pinRequired }: { pinRequired: boolean }) {
@@ -75,14 +82,15 @@ function Manager({ pinRequired }: { pinRequired: boolean }) {
     : location.pathname.startsWith('/security') ? '/security'
     : location.pathname.startsWith('/host') ? '/host'
     : '/gateway'
+  const embedded = current.startsWith('/addons/')
   const logout = async () => {
     await adminApi.logout()
     clearAdminCsrf()
     client.clear()
     window.location.assign('/admin/')
   }
-  return <Box sx={{ minHeight: '100vh' }}>
-    <AppBar position="sticky" color="inherit" elevation={0} sx={{ borderBottom: 1, borderColor: 'divider' }}>
+  return <Box sx={embedded ? { height: '100vh', '@supports (height: 100dvh)': { height: '100dvh' }, display: 'flex', flexDirection: 'column' } : { minHeight: '100vh' }}>
+    <AppBar position="sticky" color="inherit" elevation={0} sx={{ borderBottom: 1, borderColor: 'divider', flexShrink: 0 }}>
       <Toolbar variant="dense" sx={{
         display: { xs: 'grid', md: 'flex' },
         gridTemplateColumns: 'minmax(0, 1fr) auto auto', gridTemplateRows: '44px 44px',
@@ -101,13 +109,14 @@ function Manager({ pinRequired }: { pinRequired: boolean }) {
             value={'/addons/' + panel.instance} component={RouterLink} to={'/addons/' + panel.instance} />)}
           <Tab label="Security" value="/security" component={RouterLink} to="/security" />
         </Tabs>
-        <Box sx={{ gridColumn: 2, gridRow: 1 }}><LanguageSwitcher compact /></Box>
+        <Box sx={{ gridColumn: 2, gridRow: 1, display: 'flex', alignItems: 'center', flexShrink: 0 }}><LanguageSwitcher compact /><AppearanceSwitcher /></Box>
         {pinRequired && <Button size="small" color="inherit" onClick={logout} sx={{ flexShrink: 0, gridColumn: 3, gridRow: 1, whiteSpace: 'nowrap', px: { xs: 0.5, sm: 1 } }}>Log out</Button>}
       </Toolbar>
     </AppBar>
     <Container maxWidth={false} sx={{
-      px: { xs: current.startsWith('/addons/') ? 0 : 1.5, md: 3 },
-      py: { xs: current.startsWith('/addons/') ? 0 : 2, md: current === '/gateway' ? 1.25 : 2.5 },
+      px: embedded ? '0 !important' : { xs: 1.5, md: 3 },
+      py: embedded ? 0 : { xs: 2, md: current === '/gateway' ? 1.25 : 2.5 },
+      ...(embedded ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } : {}),
     }}>
       <Routes>
         <Route path="/" element={<Navigate to="/gateway" replace />} />

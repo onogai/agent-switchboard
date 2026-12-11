@@ -34,9 +34,9 @@ The reference contract below is the canonical presentation baseline. Preserve Co
 | surface | #ffffff | #182231 | Cards, forms, dialogs |
 | raised | #ffffff | #202d3f | Elevated/selected surface |
 | text | #17243a | #edf2f8 | Main text |
-| muted | #607086 | #aebbd0 | Secondary text |
+| muted | #5f6e84 | #aebbd0 | Secondary text |
 | border | #e4e9f1 | #354459 | Decorative dividers |
-| control-border | #8190a3 | #8494aa | Input/control boundaries where needed for contrast |
+| control-border | #7c8b9e | #8494aa | Input/control boundaries where needed for contrast |
 | accent | #2456a7 | #8cb8ff | Primary action, links, selected tab, focus |
 | on-accent | #ffffff | #10213a | Text on accent fill |
 | hover | #edf2fa | #26354a | Hover/selected tint |
