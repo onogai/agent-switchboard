@@ -209,10 +209,29 @@ try {
       await login.addInitScript(()=>{Object.defineProperty(window,'localStorage',{get(){throw Error('Unavailable storage')}})})
       await fixtures(login,[],{login:true})
       await login.goto(base+'/admin/')
-      await login.getByLabel('PIN',{exact:true}).fill('123456')
+      await login.getByRole('button',{name:'Sign in',exact:true}).waitFor()
+      await login.locator('input[type="password"]').fill('123456')
       await checkTheme(login,'light');await choose(login,'dark');await checkTheme(login,'dark')
-      assert.equal(await login.getByLabel('PIN',{exact:true}).inputValue(),'123456')
+      assert.equal(await login.locator('input[type="password"]').inputValue(),'123456')
       await login.close()
+      for (const locale of ['en','uk','es-ES']) {
+        for (const noPin of [false,true]) {
+          const page=await browser.newPage({viewport:{width:390,height:844},colorScheme:'light'})
+          await page.addInitScript(locale=>localStorage.setItem('switchboard.admin.locale',locale),locale)
+          await fixtures(page,[],{noPin})
+          await page.goto(base+'/admin/addons/tasks')
+          await checkTheme(await frameFor(page,'Tasks'),'light',true)
+          const appearance=page.getByRole('button',{name:/^(Appearance|Оформлення|Apariencia):/})
+          await appearance.focus()
+          await appearance.press('Enter')
+          const menu=page.getByRole('menuitemradio')
+          assert.equal(await menu.count(),3)
+          await page.getByRole('menuitemradio',{name:/^(Dark|Темна|Oscuro)$/,exact:true}).click()
+          await checkTheme(page,'dark')
+          assert.ok(await page.evaluate(()=>document.querySelector('header').scrollWidth<=innerWidth+1),'header overflow: '+locale)
+          await page.close()
+        }
+      }
       console.log('PASS',engine,'appearance fixture checks')
     } finally {await browser.close()}
   }
