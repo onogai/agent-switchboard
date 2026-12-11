@@ -51,7 +51,7 @@ export function HostRecipesPanel({ recipes, onInstall, installEnabled }: { recip
     const execution = parse(advancedRaw)
     // Keep ordinary fields authoritative when editing only execution details.
     const ordinary = Object.fromEntries(Object.entries(value).filter(([key]) => ['id', 'display_name', 'description', 'icon', 'repository', 'commit'].includes(key)))
-    for (const key of Object.keys(ordinary)) delete execution[key]
+    for (const key of ['id', 'display_name', 'description', 'icon', 'repository', 'commit']) delete execution[key]
     return { ...editor, raw: json({ ...execution, ...ordinary }) }
   }
   const switchMode = () => {

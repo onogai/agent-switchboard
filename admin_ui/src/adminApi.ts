@@ -218,6 +218,7 @@ export const adminApi = {
   hostInspectInstallation: (target: string) => request<HostInstallation>('/host/installed/' + encodeURIComponent(target)),
   hostLogs: (target: string) => request<{ logs: string }>('/host/installed/' + encodeURIComponent(target) + '/logs'),
   hostOperations: () => request<{ operations: HostOperation[] }>('/host/operations'),
+  hostOperation: (id: string) => request<HostOperation>('/host/operations/' + encodeURIComponent(id)),
   hostRequest: (value: { action: string; target: string; recipe_id?: string }) => mutate<HostOperation>('/host/operations', 'POST', value),
   hostDecision: (operation: HostOperation, approve: boolean) => mutate<HostOperation>(
     '/host/operations/' + encodeURIComponent(operation.id) + '/decision', 'POST', { digest: operation.digest, approve }),

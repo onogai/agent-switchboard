@@ -13,7 +13,7 @@ export function HostInstalledPanel({ rows, operations, runtime, onOperation, onR
   rows: HostInstallation[]; operations: HostOperation[]; runtime?: HostRuntimeStatus
   onOperation: (action: 'update' | 'uninstall', row: HostInstallation) => void
   onReview: (op: HostOperation) => void
-  onActivity: () => void
+  onActivity: (id: string) => void
 }) {
   const client = useQueryClient()
   const [detail, setDetail] = useState<{ target: string; view: 'inspect' | 'logs' } | null>(null)
@@ -82,6 +82,7 @@ export function HostInstalledPanel({ rows, operations, runtime, onOperation, onR
           </Stack>
           {status.reason && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere', ml: { sm: 6 } }}>{tx(status.reason)}</Typography>}
           {lifecycleNotice(id)}
+          {operations.find(item => item.target === id)?.status === 'failed' && <Typography variant="caption" color="error.main" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{operations.find(item => item.target === id)?.outcome || tx('Operation failed')}</Typography>}
         </Box>
       })}
       {!visible.length && <Box sx={{ p: 3, textAlign: 'center' }}><Typography color="text.secondary">No installed MCPs. Choose a recipe to get started.</Typography></Box>}
@@ -93,7 +94,7 @@ export function HostInstalledPanel({ rows, operations, runtime, onOperation, onR
         <MenuItem key="uninstall" disabled={!actions.uninstall} onClick={() => { setMenu(null); onOperation('uninstall', selected) }}>Uninstall</MenuItem>,
         <MenuItem key="inspect" onClick={() => { setMenu(null); setDetail({ target: selected.installation.id, view: 'inspect' }) }}>Details</MenuItem>,
         <MenuItem key="logs" onClick={() => { setMenu(null); setDetail({ target: selected.installation.id, view: 'logs' }) }}>Logs</MenuItem>,
-        <MenuItem key="history" onClick={() => { setMenu(null); onActivity() }}>Activity</MenuItem>,
+        <MenuItem key="history" onClick={() => { setMenu(null); onActivity(selected.installation.id) }}>Activity</MenuItem>,
       ]}
     </Menu>
     <Dialog open={confirmation !== null} onClose={() => !mutate.isPending && setConfirmation(null)} fullWidth maxWidth="xs">

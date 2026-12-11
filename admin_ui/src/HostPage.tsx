@@ -1,100 +1,195 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
-import {
-  Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent,
-  DialogTitle, MenuItem, Stack, Tab, Tabs, TextField, Typography,
-} from '@mui/material'
-import { adminApi, type HostOperation } from './adminApi'
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Typography } from '@mui/material'
+import { AddRounded, ExpandMoreRounded } from '@mui/icons-material'
+import { adminApi, type HostInstallation, type HostOperation, type HostRecipe } from './adminApi'
 import { HostRecipesPanel } from './HostRecipesPanel'
 import { HostInstalledPanel } from './HostInstalledPanel'
-import { hostActionLabel, hostOperationLabel, hostPhaseLabel } from './hostLabels'
+import { HostIdentity, HostRawDetails } from './HostPresentation'
+import { hostActionLabel, hostOperationLabel, hostPhaseLabel, hostRequestLabel } from './hostLabels'
+import { isOpenOperation, pendingOperation, recipeName, recipeText, runtimeAccepting, validHostId } from './hostViewModel'
+import { tx } from './i18n'
+
+type Draft = { action: 'install' | 'update' | 'uninstall'; target: string; recipeId: string; installed?: HostInstallation }
+const retainText = 'Uninstall removes the running application but retains persistent data, Registry identity, contracts and grants. It is not a full data deletion.'
+const operationError = (error: Error) => error.message.includes('Host identity conflicts with an existing source')
+  ? tx('This installation ID belongs to an existing MCP or add-on. Choose a different installation ID; the existing source will not change.')
+  : error.message
+
+function OperationRow({ op, onReview }: { op: HostOperation; onReview: (op: HostOperation) => void }) {
+  return <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
+    <Box sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+      <Typography fontWeight={500}>{hostActionLabel(op.action)} · {op.target}</Typography>
+      <Typography variant="caption" color={op.status === 'failed' ? 'error.main' : 'text.secondary'}>{op.outcome || hostPhaseLabel(op.phase)}</Typography>
+    </Box>
+    <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+      <Chip size="small" color={op.status === 'failed' ? 'error' : op.status === 'pending' || op.status === 'deferred' ? 'warning' : 'default'} label={hostOperationLabel(op)} />
+      {op.current_deployment_gate === 'closed' && op.action !== 'uninstall' && <Chip size="small" label="Deployment gated" variant="outlined" />}
+      <Button size="small" onClick={() => onReview(op)}>{op.status === 'pending' ? 'Review' : 'Details'}</Button>
+    </Stack>
+  </Stack>
+}
 
 export function HostPage({ pinRequired }: { pinRequired: boolean }) {
   const client = useQueryClient()
   const [tab, setTab] = useState('installed')
-  const [action, setAction] = useState('install')
-  const [target, setTarget] = useState('')
-  const [recipeId, setRecipeId] = useState('')
+  const [draft, setDraft] = useState<Draft | null>(null)
   const [review, setReview] = useState<HostOperation | null>(null)
-  const recipes = useQuery({ queryKey: ['host-recipes'], queryFn: adminApi.hostRecipes, retry: false })
+  const [activityTarget, setActivityTarget] = useState<string | null>(null)
+  const recipes = useQuery({ queryKey: ['host-recipes'], queryFn: adminApi.hostRecipes, retry: false, refetchInterval: 10000 })
   const installed = useQuery({ queryKey: ['host-installed'], queryFn: adminApi.hostInstalled, retry: false, refetchInterval: 5000 })
   const operations = useQuery({ queryKey: ['host-operations'], queryFn: adminApi.hostOperations, retry: false, refetchInterval: 5000 })
-  const refresh = () => {
-    void client.invalidateQueries({ queryKey: ['host-installed'] })
-    void client.invalidateQueries({ queryKey: ['host-operations'] })
-  }
+  const runtime = useQuery({ queryKey: ['host-runtime'], queryFn: adminApi.hostRuntime, retry: false, refetchInterval: 5000 })
+  const journal = operations.data?.operations || []
+  const catalog = recipes.data?.recipes || {}
+  const openOperations = journal.filter(isOpenOperation)
+  const refresh = async () => { await Promise.all(['host-installed', 'host-operations', 'host-runtime'].map(key => client.invalidateQueries({ queryKey: [key] }))) }
+  const openReview = (op: HostOperation) => { decision.reset(); setDraft(null); setReview(op) }
   const prepare = useMutation({
-    mutationFn: () => adminApi.hostRequest({ action, target, ...(action === 'uninstall' ? {} : { recipe_id: recipeId }) }),
-    onSuccess: op => { refresh(); setReview(op) },
+    mutationFn: (input: Draft) => adminApi.hostRequest({ action: input.action, target: input.target, ...(input.action === 'uninstall' ? {} : { recipe_id: input.recipeId }) }),
+    onSuccess: op => { openReview(op); void refresh() },
+    onError: () => { void refresh() },
   })
   const decision = useMutation({
     mutationFn: ({ op, approve }: { op: HostOperation; approve: boolean }) => adminApi.hostDecision(op, approve),
-    onSuccess: () => { setReview(null); refresh() },
+    onSuccess: op => { setReview(op); void refresh() },
+    onError: () => { void refresh() },
   })
-  const error = installed.error || operations.error || recipes.error || prepare.error
+  const reviewQuery = useQuery({ queryKey: ['host-operation', review?.id], queryFn: () => adminApi.hostOperation(review!.id), enabled: !!review, retry: false, refetchInterval: 3000 })
+  const currentReview = review && (reviewQuery.data?.id === review.id && reviewQuery.data.digest === review.digest ? reviewQuery.data : review)
+  // Never replace a just-returned decision with an older pending response.
+  const shown = review && currentReview?.status === 'pending' && review.status !== 'pending' ? review : currentReview
+  const canInstall = runtimeAccepting(runtime.data) && !runtime.error && !operations.error && !installed.error
+  const openInstall = (id = '') => {
+    prepare.reset()
+    setDraft({ action: 'install', recipeId: id, target: id })
+  }
+  const openRow = (action: 'update' | 'uninstall', row: HostInstallation) => {
+    prepare.reset()
+    setDraft({ action, target: row.installation.id, installed: row,
+      recipeId: action === 'update' && row.recipe_id && Object.hasOwn(catalog, row.recipe_id) ? row.recipe_id : '' })
+  }
+  const viewActivity = (target: string | null = null) => { setActivityTarget(target); setTab('activity') }
+  const draftRecipe = draft?.recipeId ? catalog[draft.recipeId] : undefined
+  const existing = draft && pendingOperation(journal, draft.target)
+  const occupied = draft?.action === 'install' && installed.data?.installations.some(row => row.installation.id === draft.target && (row.installation.installed || row.installation.deferred_operation || row.deployment?.committed_version))
+  const error = installed.error || operations.error || recipes.error || runtime.error
+  const loading = installed.isLoading || operations.isLoading || recipes.isLoading || runtime.isLoading
+  const reviewRecipe = shown?.action === 'uninstall' ? shown.snapshot.plan.installed_recipe as HostRecipe | undefined : shown?.snapshot.recipe
+  const hasCatalog = Object.keys(catalog).length > 0
   return <Stack spacing={2}>
-    <Typography variant="h5">MCP Host</Typography>
-    <Tabs value={tab} onChange={(_, value) => setTab(value)}>
+    <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
+      <Typography variant="h5" sx={{ flex: 1 }}>MCP Host</Typography>
+      <Button variant="contained" startIcon={<AddRounded />} disabled={!canInstall || loading} onClick={() => openInstall()}>Install MCP</Button>
+    </Stack>
+    <Tabs value={tab} onChange={(_, value) => { setTab(value); setActivityTarget(null) }} variant="scrollable" scrollButtons="auto">
       <Tab label="Installed" value="installed" />
       <Tab label="Recipes" value="recipes" />
+      <Tab label={openOperations.length ? tx('Activity') + ' (' + openOperations.length + ')' : tx('Activity')} value="activity" />
     </Tabs>
+    {loading && <LinearProgress />}
     {error && <Alert severity="error">{error.message}</Alert>}
     {!pinRequired && <Alert severity="warning">Enable Manager PIN to approve or reject installation requests remotely. The local CLI remains available.</Alert>}
-    {tab === 'recipes' ? <HostRecipesPanel recipes={recipes.data?.recipes || {}} /> : <>
-      <HostInstalledPanel rows={installed.data?.installations || []} onOperation={(nextAction, id) => {
-        setTarget(id); setAction(nextAction)
-      }} />
-      <Card><CardContent>
-        <Stack spacing={2} component="form" onSubmit={event => { event.preventDefault(); prepare.mutate() }}>
-          <Typography variant="h6">Prepare operation request</Typography>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <TextField select label="Operation" value={action} onChange={event => setAction(event.target.value)} sx={{ minWidth: 140 }}>
-              <MenuItem value="install">Install</MenuItem><MenuItem value="update">Update</MenuItem><MenuItem value="uninstall">Uninstall</MenuItem>
-            </TextField>
-            <TextField label="Installation ID" value={target} onChange={event => setTarget(event.target.value)} required fullWidth />
-            {action !== 'uninstall' && <TextField select label="Recipe" value={recipeId} onChange={event => setRecipeId(event.target.value)} required fullWidth>
-              {Object.keys(recipes.data?.recipes || {}).map(id => <MenuItem key={id} value={id}>{id}</MenuItem>)}
-            </TextField>}
-            <Button type="submit" variant="contained" disabled={prepare.isPending || !/^[a-z][a-z0-9]{0,31}$/.test(target) || (action !== 'uninstall' && !recipeId)}>Prepare</Button>
-          </Stack>
-          <Typography variant="body2" color="text.secondary">Preparation creates an immutable request. No third-party code runs before human approval.</Typography>
-        </Stack>
-      </CardContent></Card>
-      <Card><CardContent>
+    {!canInstall && !loading && <Typography variant="body2" color="text.secondary">Enable the Host runtime before installing or updating MCPs.</Typography>}
+    {tab !== 'activity' && openOperations.length > 0 && <Paper variant="outlined" sx={{ p: 1.5 }}>
+      <Stack direction="row" alignItems="center" spacing={1}>
+        <Typography fontWeight={600} sx={{ flex: 1 }}>Outstanding requests</Typography><Button size="small" onClick={() => viewActivity()}>Activity</Button>
+      </Stack>
+      {openOperations.map(op => <OperationRow key={op.id} op={op} onReview={openReview} />)}
+    </Paper>}
+    {tab === 'installed' && !installed.isLoading && <HostInstalledPanel rows={installed.data?.installations || []} operations={journal} runtime={runtime.error ? undefined : runtime.data} onOperation={openRow} onReview={openReview} onActivity={viewActivity} />}
+    {tab === 'recipes' && !recipes.isLoading && <HostRecipesPanel recipes={catalog} onInstall={openInstall} installEnabled={canInstall} />}
+    {tab === 'activity' && <Stack spacing={2}>
+      {activityTarget && <Chip label={activityTarget} onDelete={() => setActivityTarget(null)} />}
+      <Paper variant="outlined" sx={{ p: 1.5 }}>
         <Typography variant="h6">Operation requests</Typography>
-        {(operations.data?.operations || []).map(op => <Stack key={op.id} spacing={1} direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} sx={{ py: 1 }}>
-          <Typography sx={{ flex: 1 }}>{hostActionLabel(op.action)} · {op.target}</Typography>
-          <Chip size="small" label={hostOperationLabel(op)} />
-          {op.action !== 'uninstall' && op.current_deployment_gate === 'closed' && <Chip size="small" label="Deployment gated" />}
-          <Typography variant="body2" color="text.secondary">{hostPhaseLabel(op.phase)}</Typography>
-          <Button onClick={() => { decision.reset(); setReview(op) }}>Inspect request</Button>
-        </Stack>)}
-        {!operations.data?.operations.length && <Typography color="text.secondary">No operation requests.</Typography>}
-      </CardContent></Card>
-    </>}
-    <Dialog open={review !== null} onClose={() => !decision.isPending && setReview(null)} fullWidth maxWidth="md">
-      {review && <>
-        <DialogTitle>Review immutable operation</DialogTitle>
+        {journal.filter(op => !activityTarget || op.target === activityTarget).map(op => <OperationRow key={op.id} op={op} onReview={openReview} />)}
+        {!journal.some(op => !activityTarget || op.target === activityTarget) && <Typography color="text.secondary">No operation requests.</Typography>}
+      </Paper>
+      <Paper variant="outlined" sx={{ p: 1.5 }}>
+        <Typography variant="h6">Lifecycle requests</Typography>
+        {runtime.data?.requests.filter(r => !activityTarget || r.target === activityTarget).map(r =>
+          <Stack key={r.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
+            <Box sx={{ flex: 1, overflowWrap: 'anywhere' }}><Typography>{hostActionLabel(r.action)}{r.target ? ' · ' + r.target : ''}</Typography>
+              <Typography variant="caption" color={r.status === 'failed' ? 'error.main' : 'text.secondary'}>{r.outcome}</Typography></Box>
+            <Chip size="small" label={hostRequestLabel(r.status)} color={r.status === 'failed' ? 'error' : 'default'} />
+          </Stack>)}
+        {!runtime.data?.requests.some(r => !activityTarget || r.target === activityTarget) && <Typography color="text.secondary">No lifecycle requests.</Typography>}
+      </Paper>
+    </Stack>}
+    <Dialog open={draft !== null} onClose={() => !prepare.isPending && setDraft(null)} fullWidth maxWidth="sm">
+      {draft && <>
+        <DialogTitle>{draft.action === 'install' ? tx('Install MCP') : hostActionLabel(draft.action) + ' · ' + draft.target}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2}>
-            <Typography>{hostActionLabel(review.action)} · {review.target} · {hostOperationLabel(review)}</Typography>
-            <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>Digest: {review.digest}</Typography>
-            {review.action !== 'uninstall' && review.current_deployment_gate === 'closed' && <Alert severity="warning">Deployment committed; Registry gate closed. This does not establish MCP readiness.</Alert>}
-            {review.outcome && <Alert severity="info">{review.outcome}</Alert>}
-            {review.status === 'pending' && <Alert severity="warning">Review the exact commit, commands, environment and warnings. Approval authorizes this snapshot only.</Alert>}
-            {Array.isArray(review.snapshot.plan?.warnings) && review.snapshot.plan.warnings.map((warning, index) =>
-              <Alert key={index} severity="warning">{String(warning)}</Alert>)}
-            <Box component="pre" sx={{ fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', p: 2, bgcolor: 'action.hover', borderRadius: 1 }}>
-              {JSON.stringify(review.snapshot, null, 2)}
-            </Box>
-            {decision.error && <Alert severity="error">{decision.error.message}</Alert>}
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            {draft.action === 'uninstall' ? <>
+              <HostIdentity id={draft.target} recipe={draft.installed?.recipe} />
+              <Alert severity="warning">{tx(retainText)}</Alert>
+            </> : <>
+              {draft.action === 'update' && <Paper variant="outlined" sx={{ p: 1.5 }}>
+                <HostIdentity id={draft.target} recipe={draft.installed?.recipe} />
+                <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>Current commit: {draft.installed?.commit || '—'}</Typography>
+                {draft.installed?.recipe_id && <Typography variant="caption" display="block">Recipe: {draft.installed.recipe_id}</Typography>}
+                {!draft.installed?.recipe_id && <Typography variant="caption" display="block">The original saved recipe is unknown. Select the intended recipe explicitly.</Typography>}
+              </Paper>}
+              {!hasCatalog ? <Alert severity="info" action={<Button onClick={() => { setDraft(null); setTab('recipes') }}>Recipes</Button>}>Import or create a recipe first.</Alert> : <>
+                <TextField select label="Recipe" value={draft.recipeId} disabled={prepare.isPending} onChange={event => {
+                  const recipeId = event.target.value
+                  setDraft({ ...draft, recipeId, target: draft.action === 'install' && (!draft.target || draft.target === draft.recipeId) ? recipeId : draft.target })
+                  prepare.reset()
+                }}>
+                  {Object.entries(catalog).map(([id, recipe]) => <MenuItem key={id} value={id}>{recipeName(recipe, id)}{recipeName(recipe, id) !== id ? ' · ' + id : ''}</MenuItem>)}
+                </TextField>
+                {draftRecipe && <Paper variant="outlined" sx={{ p: 1.5 }}>
+                  <HostIdentity id={draft.recipeId} recipe={draftRecipe} description />
+                  <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere', mt: 1 }}>{recipeText(draftRecipe, 'repository')}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>Pinned commit: {recipeText(draftRecipe, 'commit')}</Typography>
+                </Paper>}
+              </>}
+              {draft.action === 'install' && <TextField label="Installation ID" value={draft.target} disabled={prepare.isPending} onChange={event => { setDraft({ ...draft, target: event.target.value }); prepare.reset() }} error={!!occupied || (!!draft.target && !validHostId(draft.target))} helperText={occupied ? 'Already installed. Choose a different ID.' : 'Unique Registry source ID. You may change the suggested ID.'} />}
+            </>}
+            {existing && <Alert severity="warning" action={<Button onClick={() => openReview(existing)}>Review</Button>}>This installation already has an outstanding request.</Alert>}
+            {prepare.error && <Alert severity="error">{operationError(prepare.error)}</Alert>}
+            <Typography variant="body2" color="text.secondary">Review creates an immutable request. No third-party code runs before explicit approval.</Typography>
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button disabled={decision.isPending} onClick={() => setReview(null)}>Close</Button>
-          {review.status === 'pending' && <>
-            <Button color="error" disabled={!pinRequired || decision.isPending} onClick={() => decision.mutate({ op: review, approve: false })}>Reject request</Button>
-            <Button variant="contained" disabled={!pinRequired || decision.isPending} onClick={() => decision.mutate({ op: review, approve: true })}>Approve exact plan</Button>
+          <Button disabled={prepare.isPending} onClick={() => setDraft(null)}>Cancel</Button>
+          <Button variant="contained" color={draft.action === 'uninstall' ? 'error' : 'primary'} disabled={prepare.isPending || !!existing || !!occupied || !validHostId(draft.target) || !!operations.error || (draft.action !== 'uninstall' && (!draftRecipe || !canInstall))} onClick={() => prepare.mutate(draft)}>{prepare.isPending ? 'Preparing…' : 'Review plan'}</Button>
+        </DialogActions>
+      </>}
+    </Dialog>
+    <Dialog open={!!shown} onClose={() => !decision.isPending && setReview(null)} fullWidth maxWidth="sm">
+      {shown && <>
+        <DialogTitle>{hostActionLabel(shown.action)} · {shown.target}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5} sx={{ pt: 1 }}>
+            <HostIdentity id={shown.target} recipe={reviewRecipe} />
+            <Box><Chip size="small" label={hostOperationLabel(shown)} /><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>{hostPhaseLabel(shown.phase)}</Typography></Box>
+            {(shown.status === 'approved' || shown.status === 'running') && <LinearProgress />}
+            {reviewRecipe && <Box sx={{ overflowWrap: 'anywhere' }}>
+              <Typography variant="body2">{recipeText(reviewRecipe, 'repository')}</Typography>
+              <Typography variant="caption" color="text.secondary">Pinned commit: {recipeText(reviewRecipe, 'commit')}</Typography>
+            </Box>}
+            {shown.action === 'uninstall' ? <Alert severity="warning">{tx(retainText)}</Alert> : shown.status === 'pending' && <Alert severity="warning">This runs third-party code and its dependencies. Review commands, environment and warnings before approving.</Alert>}
+            {Array.isArray(shown.snapshot.plan?.warnings) && shown.snapshot.plan.warnings.map((warning, index) => <Alert key={index} severity="warning">{String(warning)}</Alert>)}
+            {shown.action !== 'uninstall' && shown.current_deployment_gate === 'closed' && <Alert severity="warning">Deployment committed; Registry gate closed. This does not establish MCP readiness.</Alert>}
+            {shown.status === 'deferred' && <Alert severity="warning">Waiting for activation. Use Start on the installation when the runtime is active.</Alert>}
+            {shown.outcome && <Alert severity={shown.status === 'failed' ? 'error' : 'info'}>{shown.outcome}</Alert>}
+            {shown.status === 'pending' && <Typography variant="body2" color="text.secondary">Approval authorizes only this exact snapshot. Closing leaves the request pending in Activity.</Typography>}
+            <Accordion variant="outlined" disableGutters><AccordionSummary expandIcon={<ExpandMoreRounded />}>Technical plan and digest</AccordionSummary><AccordionDetails>
+              <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>Digest: {shown.digest}</Typography>
+              <HostRawDetails value={shown.snapshot} />
+            </AccordionDetails></Accordion>
+            {reviewQuery.error && <Alert severity="error">{reviewQuery.error.message}</Alert>}
+            {decision.error && <Alert severity="error">{decision.error.message}</Alert>}
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ flexWrap: 'wrap' }}>
+          <Button disabled={decision.isPending} onClick={() => setReview(null)}>{shown.status === 'pending' ? 'Review later' : 'Close'}</Button>
+          {shown.status === 'pending' && <>
+            <Button color="error" disabled={!pinRequired || decision.isPending || !!reviewQuery.error} onClick={() => decision.mutate({ op: shown, approve: false })}>Reject request</Button>
+            <Button variant="contained" color={shown.action === 'uninstall' ? 'error' : 'primary'} disabled={!pinRequired || decision.isPending || !!reviewQuery.error} onClick={() => decision.mutate({ op: shown, approve: true })}>Approve exact plan</Button>
           </>}
         </DialogActions>
       </>}
