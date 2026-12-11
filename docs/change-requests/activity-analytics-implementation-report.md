@@ -1,6 +1,6 @@
 # Activity — MCP Analytics & UX Rework, revision 1 — implementation report
 
-Date: 2026-12-11. Branch: `feat/activity-analytics`. Status: implementation complete; first focused validation passed, repeated browser check after a test-only fixture correction in progress at the time of writing. Independent code review, merge and deployment are separate gates.
+Date: 2026-12-11. Branch: `feat/activity-analytics`. Status: implementation complete; two focused runs passed, final validation after a screenshot-driven UI correction in progress at the time of writing. Independent code review, merge and deployment are separate gates.
 
 ## Scope and implementation plan
 
@@ -15,7 +15,8 @@ Approved brief: [revision 1](activity-analytics.md) (`43512b74`); [approved arch
 
 - [`5b99cbd2`](https://github.com/onogai/agent-switchboard/commit/5b99cbd212ea5059ba57a07de68e5d72f7e3f08a): product implementation, test scripts and benchmark.
 - [`8c4b32cc`](https://github.com/onogai/agent-switchboard/commit/8c4b32ccc26f64ad0c253141d41660755233e04c): targeted CI only.
-- [`847746a4`](https://github.com/onogai/agent-switchboard/commit/847746a4ff99720552dfaa99526a0bddeee6ef4a): corrected browser fixture (separate realistic visual data and 52-source pagination scenario); no product code change after green CI.
+- [`847746a4`](https://github.com/onogai/agent-switchboard/commit/847746a4ff99720552dfaa99526a0bddeee6ef4a): corrected browser fixture (separate realistic visual data and 52-source pagination scenario).
+- [`58504571`](https://github.com/onogai/agent-switchboard/commit/5850457161d72c5384290a84b54526588a1770a6): screenshot-driven chart zero-height fix with a browser geometry assertion, narrower-screen Calls column readability, and a compact response-volume summary.
 
 Backend: `gateway/activity_reads.py` contains ObservationScope, Page, shared outcome/response SQL and dedicated analytics/executions/calls methods; `gateway/activity_admin.py` owns validation, off-thread dispatch, lightweight current Registry labels and safe HTTP errors. Three GET endpoints under `/admin/api/gateway/activity/{analytics,executions,calls}` use the existing Manager guard. The original Activity recorder, legacy HTTP/MCP read behavior, source today summaries, database schema, indexes and retention are unchanged. No Tasks or Telegram changes.
 
@@ -28,15 +29,17 @@ Frontend: `admin_ui/src/activity/{Analytics,Executions,Calls}.tsx` are independe
 - Correlation ID is optional, reusable metadata, never trusted tracing or Tasks Job status. Valid lowercase 32-hex tags only in groups/coverage; untagged/invalid rows remain in Calls. Detail reflects the selected period/filters with a clear-filter action.
 - Global filters exclude view-specific status and correlation state; drilldowns preserve originating sort/page/filter on in-app Back. Calls pages explicitly use 50 (server 1–200, offset cap 100000). Legacy defaults unchanged. Views use rolling windows across requests, not a frozen export.
 - Self-review corrected the chronological detail's misleading status controls, scoped-dialog navigation losing period/profile, unsafe unknown error display, unavailable DB error classification (RegistryError subclasses ValueError), and inefficient period-wide correlation-detail option scans. Page-level tool labels avoid full Registry contracts. The isolated correlation detail improved from approximately 447 ms to 2.05 ms in the local 100k trial after using the existing correlation index for option queries.
-- Post-CI visual inspection identified an inconsistent synthetic page count and single-bucket chart in the initial screenshot fixture. The test-only commit above separates realistic visual evidence from the pagination test.
+- Post-CI visual inspection identified an inconsistent synthetic page count and single-bucket chart in the initial screenshot fixture. The test-only commit above separates realistic visual evidence from the pagination test. Inspection of the corrected fixture revealed that MUI's numeric minHeight=1 meant 100%, so empty buckets appeared full height. Explicit CSS pixel lengths fix the semantic visual error; the browser now asserts 25 buckets and a zero-height marker no taller than 2 px compared with a positive count. The same small correction preserves meaningful Tool/Profile column widths on narrow local-scroll tables and keeps the response coverage inline in the summary.
 
 ## Targeted tests and visual evidence
 
 First focused run [48774172870](https://github.com/onogai/agent-switchboard/actions/runs/48774172870), commit `8c4b32cc`: **backend and frontend passed**. 24 Python tests (12 read-side, transport, protected API and existing Manager tests; 12 existing activity/correlation Registry tests), 2 frontend model tests, English/locale checks, TypeScript/Vite build and real Manager Chromium Playwright fixture smoke. Coverage includes error/cancelled drilldowns, chronological detail, Back preserving pagination/sort, source/tool Gateway dialogs, invalid queries, unavailable DB, no payload leak, empty/loading/error/retry, keyboard sorting, 1280/390 px and Light/Dark without page-level horizontal overflow.
 
-Second focused run [48774881058](https://github.com/onogai/agent-switchboard/actions/runs/48774881058), commit `847746a4`: backend passed (same 24 tests), actual recorder benchmark passed, frontend build/model passed; browser smoke pending when report drafted.
+Second focused run [48774881058](https://github.com/onogai/agent-switchboard/actions/runs/48774881058), commit `847746a4`: **backend and frontend passed** (same 24 Python tests, 2 frontend tests, actual recorder benchmark, build and Chromium smoke).
 
-Initial screenshot artifact [activity-fixture-screenshots (12 PNGs)](https://github.com/onogai/agent-switchboard/actions/runs/48774172870/artifacts/16516514399) was downloaded and visually inspected at both sizes/themes. This initial fixture has artificial pagination and one bucket; use corrected rerun for final representative visual evidence. Screenshots are from built Manager with synthetic HTTP responses, not production. Each view is captured in both themes and widths. The Activity-specific Playwright script uses the existing Vite preview/fixture approach, Chromium and existing Playwright version. No WebKit/Safari manual validation or production deployment.
+Initial screenshot artifact [activity-fixture-screenshots (12 PNGs)](https://github.com/onogai/agent-switchboard/actions/runs/48774172870/artifacts/16516514399) was downloaded and visually inspected at both sizes/themes. This initial fixture has artificial pagination and one bucket. The corrected [second-run artifact](https://github.com/onogai/agent-switchboard/actions/runs/48774881058/artifacts/16518047807) was also downloaded and inspected in all 12 combinations. It confirmed the chart zero-height issue described above; final screenshot evidence will come from the third run. Screenshots are from built Manager with synthetic HTTP responses, not production. Each view is captured in both themes and widths. The Activity-specific Playwright script uses the existing Vite preview/fixture approach, Chromium and existing Playwright version. No WebKit/Safari manual validation or production deployment.
+
+Final run [48775492764](https://github.com/onogai/agent-switchboard/actions/runs/48775492764), commit `58504571`, queued/in progress when this update was recorded.
 
 ## N4 — benchmark with actual recorder
 
@@ -65,8 +68,8 @@ One wide reader completed during each writer experiment (1002.25 ms and 1475.91 
 
 ## Acceptance and remaining limits
 
-- A1–A4: implementation delivered and targeted SQLite/API/legacy/browser tests passed on product commit. Same read-side semantics across SQL/API/UI. Browser fixture corrected separately after first green run.
-- A5: real Chromium fixture runs and screenshots at 1280/390 and both themes; initial visual inspection done, corrected fixture rerun pending. New strings use existing English-source localization fallback; no comprehensive new Ukrainian/Spanish translation pass. No WebKit or manual production acceptance.
+- A1–A4: implementation delivered and targeted SQLite/API/legacy/browser tests passed in two runs. Same read-side semantics across SQL/API/UI. Final regression rerun includes the small visual fixes.
+- A5: real Chromium fixture runs and screenshots at 1280/390 and both themes; two screenshot sets inspected; final chart/column correction rerun pending. New strings use existing English-source localization fallback; no comprehensive new Ukrainian/Spanish translation pass. No WebKit or manual production acceptance.
 - A6: actual 100k benchmark, EXPLAIN, saved/dropped counts and writer latency measured on two runners. Focused branch-only CI workflow added because existing push triggers do not cover this feature branch and connector has no dispatch action. It uses existing test infrastructure without full deployment regression. Review whether to keep branch-specific trigger or integrate the check into standard CI before merge.
 - Local isolated development tests used a fixture DB and copied HTTP helper; actual dependency/Manager validation is the GitHub-hosted run, not the local transpilation check. No complete tracing, no immutable cross-request snapshot, no inferred Jobs, no production data.
 - Independent code review, full infrastructure regression, merge and deployment not performed. No production changes.
