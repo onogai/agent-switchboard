@@ -31,3 +31,24 @@ class HostCLITests(unittest.TestCase):
                 self.assertEqual(1, host_cli.main(["approve", op["id"], "--digest", op["digest"]]))
                 self.assertEqual(0, host_cli.main(["lifecycle", "disable"]))
                 self.assertEqual("disable", store.claim_lifecycle()["action"])
+
+    def test_recipe_put_stdout_and_shared_listing_with_occupied_source_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = Registry.provision(Path(tmp)/"gateway.sqlite3", private_unattended=False)
+            store = OperationStore.for_registry(registry)
+            store.provision()
+            registry.set_source("youtube", url="https://example.test/mcp")
+            recipe = {"repository": "https://github.com/example/server.git", "commit": "a"*40,
+                      "recipe": "python-project", "transport": "stdio", "command": ["server"],
+                      "display_name": "YouTube", "icon": "youtube"}
+            with patch.object(host_cli, "Registry", return_value=registry), patch("sys.stdin", io.StringIO(json.dumps(recipe))), patch("sys.stdout", new_callable=io.StringIO) as stdout, patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                self.assertEqual(0, host_cli.main(["recipe-put", "youtube"]), stderr.getvalue())
+                self.assertEqual("youtube", json.loads(stdout.getvalue())["id"])
+                stdout.seek(0)
+                stdout.truncate()
+                self.assertEqual(0, host_cli.main(["recipes"]), stderr.getvalue())
+                self.assertEqual(HostManagement(registry).list_recipes(), json.loads(stdout.getvalue()))
+                self.assertEqual("YouTube", json.loads(stdout.getvalue())["youtube"]["display_name"])
+            with patch.object(host_cli, "Registry", return_value=registry), patch("sys.stdin", io.StringIO("{")), patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                self.assertEqual(1, host_cli.main(["recipe-put", "youtube"]))
+                self.assertIn("Host management:", stderr.getvalue())

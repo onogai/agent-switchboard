@@ -1,10 +1,11 @@
 name: MCP Host third-party compatibility
 on:
   push:
-    branches: [feat/mcp-host-integration]
+    branches: [feat/mcp-host-integration, feat/mcp-host-ux]
     paths:
       - '.github/workflows/host-third-party.yml'
       - 'installer/host_contract.py'
+      - 'tests/integration/host_deployment.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +15,12 @@ concurrency:
 jobs:
   deployment:
     # Never grant a public repository or a fork PR access to the home runner.
-    if: github.event.repository.private && github.ref == 'refs/heads/feat/mcp-host-integration'
+    if: >-
+      github.event.repository.private &&
+      (github.ref == 'refs/heads/feat/mcp-host-integration' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/feat/mcp-host-ux') ||
+       (github.event_name == 'workflow_dispatch' &&
+        startsWith(github.ref, 'refs/heads/feat/mcp-host-')))
     runs-on: [self-hosted, linux, switchboard-postgres-isolated]
     timeout-minutes: 90
     env:

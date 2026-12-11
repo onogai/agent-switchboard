@@ -21,9 +21,15 @@ def _string_list(value, name):
 
 def validate_recipe(data):
     required = {"id", "repository", "commit", "recipe", "transport", "command"}
-    if not isinstance(data, dict) or not required <= data.keys() or data.keys() - required - {"env", "extras", "python_packages", "python_dependencies", "http_path", "migration_warning"}:
+    if not isinstance(data, dict) or not required <= data.keys() or data.keys() - required - {"env", "extras", "python_packages", "python_dependencies", "http_path", "migration_warning", "display_name", "description", "icon"}:
         raise ValueError("Invalid recipe fields")
     validate_installation_id(data["id"])
+    for field, limit in (("display_name", 80), ("description", 240)):
+        if field in data and (not isinstance(data[field], str) or not data[field].strip()
+                              or len(data[field]) > limit or any(ord(c) < 32 for c in data[field])):
+            raise ValueError("Invalid recipe " + field)
+    if "icon" in data and (not isinstance(data["icon"], str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", data["icon"])):
+        raise ValueError("Invalid recipe icon (local identifier expected)")
     if "migration_warning" in data and (not isinstance(data["migration_warning"], str)
             or not data["migration_warning"].strip() or len(data["migration_warning"]) > 2000):
         raise ValueError("Invalid migration warning")

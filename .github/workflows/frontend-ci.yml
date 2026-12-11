@@ -21,7 +21,8 @@ jobs:
   checks:
     timeout-minutes: 15
     # No Docker, private credentials, or home runner needed.
-    runs-on: ubuntu-latest
+    # Pin a Playwright-supported runner rather than following ubuntu-latest OS rollouts.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,3 +39,9 @@ jobs:
           npm ci --no-audit --no-fund
           npm run test:matrix
           npm run build
+      - name: MCP Host browser smoke (desktop and narrow)
+        working-directory: admin_ui
+        run: |
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps chromium
+          node scripts/host-ui-smoke.mjs

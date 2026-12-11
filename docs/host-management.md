@@ -6,17 +6,30 @@ and CLI never run an executor. The Host's backend is not an approval endpoint.
 
 ## Manager
 
-The built-in **MCP Host** page has Installed and Recipes views. It ships with
-the trusted Manager frontend, not the generic add-on iframe. Recipes are
-validated using the pinned planner. JSON import/export uses the recipe editor.
-Installed shows committed installations and approved deferred candidates,
-current Git commit, fixed Registry endpoint, individual activation intent,
-source operator-enabled policy, deployment gate, observed process status and
-last catalog discovery separately.
-Logs and plans are rendered as text, not third-party HTML.
+The built-in **MCP Host** page has Installed, Recipes and Activity views.
+It ships with the trusted Manager frontend, not the generic add-on iframe.
+Use **Install MCP** or **Install** in the recipe catalog. Edit the suggested
+installation ID if another source already owns it. A saved recipe ID is not a
+Registry source ID. YouTube and Finance are explicitly imported (never silently
+overwritten). Optional display_name, description and icon are presentation
+metadata; the icon is a local identifier (unknown IDs use the generic icon).
+Legacy recipes still work. Installed rows show the committed snapshot metadata;
+editing or deleting the saved recipe never changes the installed version.
+For pre-existing snapshots, the saved recipe ID may be unknown; choose it
+explicitly when updating.
 
-Prepare a request, inspect its complete immutable snapshot, review warnings
-and approve or reject it. PIN-off remote decisions are refused. CSRF is
+Installed summarizes effective runtime readiness and exposes row actions,
+details and logs. A process running alone is not Ready: the runtime must be
+active, the installation enabled, Registry source enabled and online, and
+the committed deployment gate open. Activity shows operation and lifecycle
+requests, including pending decisions. JSON import/export is available in
+the recipe editor. Logs and plans are rendered as text, not third-party HTML.
+
+Choose an action and target, review the exact immutable plan, warnings and
+pinned commit, then approve or reject it. Technical details and the digest
+are expandable. Closing an undecided review leaves a pending request visible
+in Activity; it does not execute. Uninstall retains persistent data, Registry
+identity, contracts, grants and activation intent. PIN-off remote decisions are refused. CSRF is
 required for mutations. Decisions are bound to the exact digest and current
 PIN version; a short admin database transaction serializes the decision
 with PIN changes. A request reserves its stable identity and exact endpoint
@@ -40,6 +53,8 @@ Use the selected running Core, not the Host container. For example:
 ./switchboard host manage runtime-status
 ./switchboard host manage lifecycle enable
 ./switchboard host manage recipe-put example < recipe.json
+echo "$?"  # 0 on success; stdout contains the saved recipe, stderr contains validation errors
+./switchboard host manage recipes
 ./switchboard host manage request install example --recipe example
 ./switchboard host manage inspect OPERATION_ID
 ./switchboard host manage approve OPERATION_ID --digest REVIEWED_DIGEST

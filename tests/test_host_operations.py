@@ -31,6 +31,7 @@ class HostOperationTests(unittest.TestCase):
         self.assertEqual(self.store.get_operation(row["id"]), row)
         self.assertEqual(row["snapshot"]["recipe"]["commit"], "a"*40)
         self.assertEqual(row["snapshot"]["recipe"]["id"], "target")
+        self.assertEqual(row["snapshot"]["recipe_id"], "example")
         with self.assertRaises(OperationError):
             self.approve(row, actor="control:interactive")
         with self.assertRaises(OperationError):
@@ -38,6 +39,21 @@ class HostOperationTests(unittest.TestCase):
         self.approve(row)
         with self.assertRaises(OperationError):
             self.approve(row)
+
+    def test_stale_pending_is_visible_but_no_longer_decidable(self):
+        self.store.set_runtime_intent(True)
+        first, stale = self.prepare(), self.prepare()
+        self.assertTrue(self.store.get_operation(stale["id"], decision_state=True)["decision_current"])
+        self.approve(first)
+        self.store.claim_approved_request()
+        self.store.record_outcome(first["id"], committed=True, outcome="installed")
+        row = self.store.get_operation(stale["id"], decision_state=True)
+        self.assertEqual(row["status"], "pending")
+        self.assertFalse(row["decision_current"])
+        self.assertFalse(next(r for r in self.store.list_operations(decision_state=True)
+                              if r["id"] == stale["id"])["decision_current"])
+        with self.assertRaises(OperationError):
+            self.approve(stale)
 
     def test_serial_claim_and_stale_approval(self):
         self.store.set_runtime_intent(True)

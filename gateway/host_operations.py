@@ -132,14 +132,19 @@ class OperationStore:
             db.execute("BEGIN IMMEDIATE")
             yield db
 
-    def put_recipe(self, recipe_id, recipe):
+    def put_recipe(self, recipe_id, recipe, *, create_only=False):
         """Store a recipe; full recipe validation is required by the service."""
         _id(recipe_id)
         if not isinstance(recipe, dict):
             raise OperationError("Recipe must be a JSON object")
         with self.write() as db:
-            db.execute("INSERT INTO recipes VALUES(?,?) ON CONFLICT(id) DO UPDATE SET recipe=excluded.recipe",
-                       (recipe_id, _json(recipe)))
+            if create_only:
+                inserted = db.execute("INSERT OR IGNORE INTO recipes VALUES(?,?)", (recipe_id, _json(recipe)))
+                if not inserted.rowcount:
+                    raise OperationError("Recipe already exists; choose Edit to replace it")
+            else:
+                db.execute("INSERT INTO recipes VALUES(?,?) ON CONFLICT(id) DO UPDATE SET recipe=excluded.recipe",
+                           (recipe_id, _json(recipe)))
 
     def delete_recipe(self, recipe_id):
         with self.write() as db:
@@ -270,9 +275,10 @@ class OperationStore:
     def _serialize_operation(row):
         return {**dict(row), "snapshot": json.loads(row["snapshot"])}
 
-    def get_operation(self, operation_id):
+    def get_operation(self, operation_id, *, decision_state=False):
         with closing(self.connect()) as db:
-            return self._serialize_operation(self._operation_row(db, operation_id))
+            row = self._operation_row(db, operation_id)
+            return self._operation_with_decision_state(db, row) if decision_state else self._serialize_operation(row)
 
     def create_request(self, action, target, recipe_id=None, *, plan_builder=None):
         """Reserve a stable logical ID and snapshot the exact requested recipe.
@@ -302,6 +308,8 @@ class OperationStore:
             operation_id = uuid.uuid4().hex
             snapshot = {"action": action, "target": target,
                         "expected_revision": installation["revision"], "recipe": recipe}
+            if recipe is not None:
+                snapshot["recipe_id"] = recipe_id
             if plan_builder is not None:
                 snapshot["plan"] = plan_builder(action, target, operation_id, recipe)
             snapshot = _json(snapshot)
@@ -334,11 +342,18 @@ class OperationStore:
                         actor, operation_id))
             return self._serialize_operation(self._operation_row(db, operation_id))
 
-    def list_operations(self, limit=100):
+    def _operation_with_decision_state(self, db, row):
+        op = self._serialize_operation(row)
+        if row["status"] == "pending":
+            op["decision_current"] = self._request_is_current(db, row)
+        return op
+
+    def list_operations(self, limit=100, *, decision_state=False):
         if type(limit) is not int or not 1 <= limit <= 200:
             raise OperationError("Expected operation limit between 1 and 200")
         with closing(self.connect()) as db:
-            return [self._serialize_operation(row) for row in db.execute(
+            return [self._operation_with_decision_state(db, row) if decision_state else self._serialize_operation(row)
+                    for row in db.execute(
                 "SELECT * FROM operations ORDER BY rowid DESC LIMIT ?", (limit,))]
 
     def list_installations(self):

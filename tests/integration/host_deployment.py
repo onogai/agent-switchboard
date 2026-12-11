@@ -628,29 +628,100 @@ asyncio.run(main())
 
 
 def third_party_recipes(checkout):
+    from core_acceptance import HTTP, PIN1
+    api = "/admin/api/host"
+    client = HTTP()
+    client.session(False)
+    client.pin({"new_pin": PIN1})
+    client.login(PIN1)
+    # Represent an existing ordinary YouTube source without touching a real account.
+    command("docker", "exec", container("mcp"), "python", "-c",
+            "from gateway.registry import Registry; "
+            "Registry().set_source('youtube', url='https://example.test/mcp', enabled=False)")
+
+    def ordinary_youtube():
+        # Public Registry responses intentionally redact HTTP URL paths.
+        # Compare the exact fixture endpoint and configuration via trusted
+        # local inspection; never expose actual upstream credentials.
+        result = command("docker", "exec", container("mcp"), "python", "-c",
+                         "import json; from gateway.registry import Registry; "
+                         ""
+                         "r=Registry(); db=r._connect(); "
+                         "row=db.execute(\"SELECT url,enabled,revision,kind,auth_type FROM sources WHERE id='youtube'\").fetchone(); "
+                         "print(json.dumps(dict(row))); db.close()")
+        return json.loads(result.stdout)
+
+    before = ordinary_youtube()
+    require(before["url"] == "https://example.test/mcp" and not before["enabled"],
+            "Ordinary YouTube fixture was not initialized correctly")
+
+    def decide(op):
+        return client.request(api + "/operations/" + op["id"] + "/decision", method="POST",
+                              data={"digest": op["digest"], "approve": True})
+
+    def request(action, target, recipe_id=None):
+        data = {"action": action, "target": target}
+        if recipe_id is not None:
+            data["recipe_id"] = recipe_id
+        return client.request(api + "/operations", 201, method="POST", data=data)
+
     failures = []
     for name, tool, arguments in (
         ("youtube", "ytdlp_get_video_metadata_summary", {"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}),
         ("finance", "portfolio_watchlist_list", {}),
     ):
         installed = False
-        target = name
-        stage = "install/discovery"
+        target = name + "2"
+        stage = "CLI recipe import and Manager listing"
         try:
             recipe = json.loads((checkout / "recipes" / (name + ".json")).read_text())
-            target = recipe.pop("id")
-            manage("recipe-put", target, body=recipe)
-            request = manage("request", "install", target, "--recipe", target)
-            manage("approve", request["id"], "--digest", request["digest"])
-            wait_operation(request["id"], seconds=900)
+            cli = (core.ROOT / "switchboard", "--state-root", core.STATE, "host", "manage")
+            result = command(*cli, "recipe-put", name, input_text=json.dumps(recipe))
+            require(json.loads(result.stdout) == recipe, "CLI recipe-put did not print the saved recipe")
+            listing = json.loads(command(*cli, "recipes").stdout)
+            require(listing[name] == recipe, "CLI listing does not contain saved recipe")
+            require(client.request(api + "/recipes")["recipes"][name] == recipe,
+                    "Manager and CLI are not reading the same recipe store")
+            print("PASS: recipe-put, CLI listing and Manager listing " + name, flush=True)
+            if name == "youtube":
+                collision = client.request(api + "/operations", 400, method="POST",
+                                           data={"action": "install", "target": name, "recipe_id": name})
+                require("existing source" in collision["error"], "Occupied target did not explain collision")
+            stage = "Manager install and discovery"
+            op = request("install", target, name)
+            require(op["status"] == "pending" and op["snapshot"]["recipe_id"] == name,
+                    "Expected pending immutable request with distinct recipe identity")
+            require(op["snapshot"]["recipe"]["commit"] == recipe["commit"], "Wrong reviewed revision")
+            decide(op)
+            done = wait_operation(op["id"], seconds=900)
+            require(done["snapshot"] == op["snapshot"] and done["decided_by"] == "manager-pin",
+                    "Manager changed immutable snapshot or bypassed human decision")
             installed = True
-            require(wait_gate(target)["commit"] == recipe["commit"], "Wrong third-party revision")
-            print("PASS: third-party install and discovery " + target, flush=True)
+            row = wait_gate(target)
+            require(row["commit"] == recipe["commit"] and row["recipe_id"] == name,
+                    "Wrong third-party revision or recipe association")
+            require(row["recipe"]["display_name"] == recipe["display_name"] and
+                    row["recipe"]["icon"] == recipe["icon"], "Installed metadata is missing")
+            require(row["source_enabled"] and row["source_status"] == "online" and row["last_discovery"],
+                    "Source is not ready after installation")
+            print("PASS: Manager install and discovery " + target, flush=True)
             stage = "representative call"
             result = command("docker", "exec", container("mcp"), "python", "-c",
                              THIRD_PARTY_CALL, target, tool, json.dumps(arguments), check=False)
             require(result.returncode == 0, "Provider call failed: " + result.stderr[-700:])
             print(result.stdout.strip(), flush=True)
+            stage = "committed metadata is independent of recipe editing"
+            client.request(api + "/recipes/" + name, method="PUT",
+                           data={**recipe, "display_name": "Edited saved recipe"})
+            require(client.request(api + "/installed/" + target)["recipe"]["display_name"] ==
+                    recipe["display_name"], "Editing saved recipe changed installed metadata")
+            stage = "lifecycle stop/start/restart"
+            lifecycle("stop", target)
+            require(not manage("inspect-installation", target)["installation"]["enabled"], "Stop did not persist intent")
+            lifecycle("start", target)
+            wait_gate(target)
+            lifecycle("restart", target)
+            wait_gate(target)
         except Exception as exc:
             failures.append(name + " " + stage + ": " + str(exc)[:900])
             print("FAIL: " + failures[-1], flush=True)
@@ -663,11 +734,29 @@ def third_party_recipes(checkout):
                     print("HOST PROCESS LOG " + target + suffix + ":\n" + log.stdout[-12000:], flush=True)
         finally:
             if installed:
-                request = manage("request", "uninstall", target)
-                manage("approve", request["id"], "--digest", request["digest"])
-                wait_operation(request["id"])
+                # The reported UX defect was uninstalling an already stopped installation.
+                row = manage("inspect-installation", target)
+                if row["installation"]["enabled"]:
+                    lifecycle("stop", target)
+                op = request("uninstall", target)
+                require("persistent data" in op["snapshot"]["plan"]["preserve"],
+                        "Uninstall plan does not explain retained state")
+                decide(op)
+                wait_operation(op["id"])
+                removed = client.request(api + "/installed/" + target)
+                require(not removed["installation"]["installed"] and
+                        removed["deployment"]["committed_version"] is None and
+                        removed["endpoint"] == row["endpoint"], "Uninstall did not preserve identity or remove committed version")
+                print("PASS: Manager uninstall of stopped " + target + " retained identity", flush=True)
+    sources = client.request("/admin/api/gateway/sources")["sources"]
+    youtube = next(s for s in sources if s["id"] == "youtube")
+    require(youtube["url"] == "https://example.test/[hidden]" and not youtube["enabled"],
+            "Manager did not preserve the masked ordinary YouTube source")
+    require(ordinary_youtube() == before,
+            "Hosted install altered the ordinary YouTube source configuration")
+    print("PASS: ordinary YouTube source unchanged (exact endpoint, enabled state and revision)", flush=True)
+    client.pin({"current_pin": PIN1, "new_pin": None, "confirm": True})
     require(not failures, "Third-party compatibility failures: " + "; ".join(failures))
-
 
 def network_checks(*, extended=False):
     row = containers.owned(core.STATE)[HOST_SERVICE]
