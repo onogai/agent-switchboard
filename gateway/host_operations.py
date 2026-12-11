@@ -132,6 +132,21 @@ class OperationStore:
             db.execute("BEGIN IMMEDIATE")
             yield db
 
+    @staticmethod
+    def require_removable_source(db, target):
+        """Check under the journal writer lock held through Registry removal."""
+        installed = db.execute("SELECT installed FROM installations WHERE id=?", (target,)).fetchone()
+        if installed is not None and installed["installed"]:
+            raise OperationError("Host installation still exists; uninstall the installation")
+        for op in db.execute("SELECT * FROM operations WHERE target=? AND status IN "
+                             "('pending','approved','running','deferred')", (target,)):
+            if op["status"] in ("running", "deferred") or OperationStore._request_is_current(db, op):
+                raise OperationError("Host operation is unfinished; finish or reject it before removing")
+        if db.execute("SELECT 1 FROM lifecycle_requests WHERE "
+                      "(target=? AND status IN ('queued','running')) OR "
+                      "(target IS NULL AND status='running')", (target,)).fetchone():
+            raise OperationError("Host lifecycle transition is unfinished; retry after it completes")
+
     def put_recipe(self, recipe_id, recipe, *, create_only=False):
         """Store a recipe; full recipe validation is required by the service."""
         _id(recipe_id)

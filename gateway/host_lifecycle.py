@@ -36,7 +36,8 @@ class HostLifecycle:
                 await asyncio.sleep(.2)
 
     async def _disable(self):
-        targets = [row["source_id"] for row in await self._deployments()]
+        targets = [row["source_id"] for row in await self._deployments()
+                   if not hd.is_empty_reservation(row)]
         failures = await self._close_and_drain(targets)
         await asyncio.to_thread(self.store.set_runtime_intent, False)
         await self.backend.request("/runtime", {"enabled": False})
@@ -55,7 +56,8 @@ class HostLifecycle:
         if not already_active:
             # First select only authoritative versions while passive. Do not
             # cancel approved operations merely to reconcile an enable request.
-            targets = [row["source_id"] for row in states]
+            targets = [row["source_id"] for row in states
+                       if not hd.is_empty_reservation(row)]
             if await self._close_and_drain(targets):
                 raise HostError("Cannot enable before hosted calls have drained")
             if status["runtime"].get("phase") != "passive" or status["busy"]:

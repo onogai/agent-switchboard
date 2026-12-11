@@ -10,7 +10,7 @@ from gateway.host_executor import HostExecutor
 from gateway.host_worker import HostWorker
 from gateway.host_operations import OperationStore
 from gateway.host_management import HostManagement
-from gateway.registry import Registry
+from gateway.registry import Registry, RegistryError
 
 
 class Interrupted(BaseException):
@@ -150,6 +150,8 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(record["enabled"])
         self.assertEqual(candidate["id"], record["deferred_operation"])
         self.assertFalse(self.granted())
+        with self.assertRaisesRegex(RegistryError, "unfinished"):
+            self.remove_registration()
         self.store.queue_lifecycle("start", "example")
         await self.w.process_next_lifecycle()
         self.assertEqual("succeeded", self.store.lifecycle_requests()[0]["status"])
@@ -407,6 +409,58 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get_operation(op["id"])["status"], "succeeded")
         self.assertEqual(self.state()["committed_version"], op["id"])
         self.assertTrue(self.granted())
+
+    def remove_registration(self):
+        source = next(s for s in self.r.sources() if s["id"] == "example")
+        return self.r.delete_source("example", expected_revision=source["revision"], confirm=True)
+
+    async def test_remove_retired_registration(self):
+        await self.initial()
+        with self.assertRaisesRegex(RegistryError, "uninstall"):
+            self.remove_registration()
+        self.store.queue_lifecycle("stop", "example")
+        await self.w.process_next_lifecycle()
+        with self.assertRaisesRegex(RegistryError, "uninstall"):
+            self.remove_registration()
+        removal = self.approved("uninstall")
+        await self.w.execute(removal)
+        port = self.state()["port"]
+        pending = self.management.create_request("install", "example", "example")
+        with self.assertRaisesRegex(RegistryError, "unfinished"):
+            self.remove_registration()
+        self.management.decide_human(pending["id"], pending["digest"], approve=False, actor="local-operator")
+        result = self.remove_registration()
+        self.assertTrue(result["deleted"])
+        self.assertEqual(result["tools_removed"], 1)
+        self.assertEqual(result["grants_removed"], 1)
+        self.assertFalse(any(s["id"] == "example" for s in self.r.sources()))
+        self.assertFalse(any(t["source_id"] == "example" for t in self.r.tools()))
+        self.assertFalse(hd.list_deployments(self.r._connect))
+        self.assertEqual(self.store.get_operation(removal["id"])["status"], "succeeded")
+        self.assertEqual(self.store.get_operation(pending["id"])["status"], "rejected")
+        self.assertIn("example", self.management.list_recipes())
+        self.store.queue_lifecycle("disable")
+        await self.w.process_next_lifecycle()
+        self.store.queue_lifecycle("enable")
+        await self.w.process_next_lifecycle()
+        self.assertEqual(self.store.lifecycle_requests()[0]["status"], "succeeded")
+        reinstall = self.approved("install")
+        await self.w.execute(reinstall)
+        self.assertEqual(self.store.get_operation(reinstall["id"])["status"], "succeeded")
+        self.assertEqual(self.state()["port"], port)
+        self.assertFalse(self.granted())  # Explicit removal discarded grants.
+
+    async def test_remove_rejected_reservation_but_not_running_install(self):
+        pending = self.management.create_request("install", "example", "example")
+        with self.assertRaisesRegex(RegistryError, "unfinished"):
+            self.remove_registration()
+        self.management.decide_human(pending["id"], pending["digest"], approve=False, actor="local-operator")
+        self.assertTrue(self.remove_registration()["deleted"])
+        candidate = self.approved("install")
+        with self.assertRaisesRegex(RegistryError, "unfinished"):
+            self.remove_registration()
+        await self.w.execute(candidate)
+        self.assertEqual(self.store.get_operation(candidate["id"])["status"], "succeeded")
 
     async def test_uninstall_reinstall_preserves_registry_and_intent(self):
         await self.initial()

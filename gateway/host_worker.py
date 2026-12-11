@@ -117,7 +117,8 @@ class HostWorker:
         # The managed container boots passive. Re-select only authoritative
         # versions before restoring activation; never start Docker from here.
         for state in await asyncio.to_thread(hd.list_deployments, self.connect):
-            await self.admission.close_gate(state["source_id"])
+            if not hd.is_empty_reservation(state):
+                await self.admission.close_gate(state["source_id"])
         await self._recover_worker_state()
         while await self.process_next_lifecycle(("disable", "stop")):
             pass
@@ -170,7 +171,8 @@ class HostWorker:
             # failed. This affects no unrelated source and starts no processes.
             try:
                 for state in await asyncio.to_thread(hd.list_deployments, self.connect):
-                    await self.admission.close_gate(state["source_id"])
+                    if not hd.is_empty_reservation(state):
+                        await self.admission.close_gate(state["source_id"])
             except Exception:
                 log.exception("Could not close owned Host deployment gates")
 

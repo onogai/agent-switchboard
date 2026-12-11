@@ -1,8 +1,8 @@
 """Registry-owned deployment identity, gate and authoritative commit marker.
 
-Internal trusted executor API. No generic source-management route may change
-these records. Actual process admission/drain and verified recovery are the
-responsibility of the Gateway operation executor.
+Internal trusted executor API. Registry may explicitly remove an empty
+reservation after checking the Host journal. Actual process admission/drain
+and verified recovery are the responsibility of the Gateway operation executor.
 """
 import ipaddress
 import re
@@ -58,6 +58,17 @@ def require_ordinary_endpoint(url):
 # not cascading: owned source identity survives uninstall.
 def find_owned_source(db, source_id):
     return db.execute("SELECT * FROM host_deployments WHERE source_id=?", (source_id,)).fetchone()
+
+
+def is_empty_reservation(row):
+    """No committed process, unfinished cutover or admitted calls.
+
+    This is necessary but not sufficient for deletion: the journal also owns
+    pending approvals and prepared candidates before cutover.
+    """
+    return (row["gate_closed"] == 1 and row["committed_version"] is None
+            and row["candidate_version"] is None
+            and row["operation_id"] == row["committed_operation"])
 
 
 def reserve_source(connect, source_id, http_path):

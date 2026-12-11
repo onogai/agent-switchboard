@@ -14,7 +14,7 @@ import re
 import secrets
 import sqlite3
 import time
-from contextlib import closing, nullcontext
+from contextlib import ExitStack, closing, nullcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -29,6 +29,7 @@ from .secret_store import load_oauth, save_oauth
 from .control_tools import register_control_tools
 from .registry_errors import RegistryError, RegistryAccessDenied, RegistryConflict
 from .host_admission import HostAdmission
+from .host_operations import OperationError, OperationStore
 from .activity import Activity, TASK_ID
 from .contracts import _json, _compatible  # Retain the existing compatibility import.
 from .upstream_config import ConfigError, validate_url
@@ -654,14 +655,34 @@ class Registry:
         """
         if type(expected_revision) is not int or expected_revision < 0 or confirm is not True:
             raise RegistryError("Deleting an upstream requires confirmation and its revision")
-        with (self._connect() if _db is None else nullcontext(_db)) as db:
+        with ExitStack() as stack:
+            journal = None
+            if _db is None:
+                with closing(self._connect()) as probe:
+                    hosted = host_deployments.find_owned_source(probe, source_id) is not None
+                if hosted:
+                    # Same lock order as Host request creation: journal, then Registry.
+                    # Hold the journal writer boundary until the Registry commit.
+                    try:
+                        journal = stack.enter_context(OperationStore.for_registry(self).write())
+                    except (OSError, sqlite3.Error, OperationError) as exc:
+                        raise RegistryConflict("Cannot verify Host operations; removal is blocked") from exc
+            db = stack.enter_context(self._connect() if _db is None else nullcontext(_db))
             if _db is None:
                 db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
             if row is None:
                 raise RegistryError("Unknown upstream")
-            if host_deployments.find_owned_source(db, source_id) is not None:
-                raise RegistryConflict("Host-owned source cannot be deleted; uninstall the installation")
+            hosted = host_deployments.find_owned_source(db, source_id)
+            if hosted is not None:
+                if not host_deployments.is_empty_reservation(hosted):
+                    raise RegistryConflict("Host installation or recovery still exists; uninstall the installation")
+                if journal is None:
+                    raise RegistryConflict("Cannot verify Host operations; refresh before removing")
+                try:
+                    OperationStore.require_removable_source(journal, source_id)
+                except (OperationError, sqlite3.Error) as exc:
+                    raise RegistryConflict(str(exc)) from exc
             if row["kind"] not in ("http", "http-get") or source_id in {"local", "switchboard"}:
                 raise RegistryError("Built-in upstreams cannot be deleted")
             if row["revision"] != expected_revision:
@@ -681,6 +702,8 @@ class Registry:
             db.execute("DELETE FROM tools WHERE source_id=? AND parent_id IS NOT NULL",
                        (source_id,))
             db.execute("DELETE FROM tools WHERE source_id=?", (source_id,))
+            if hosted is not None:
+                db.execute("DELETE FROM host_deployments WHERE source_id=?", (source_id,))
             db.execute("DELETE FROM sources WHERE id=?", (source_id,))
             audit(db, actor, "source_delete", source_id, before,
                         {"deleted": True, "tools_removed": tool_count,

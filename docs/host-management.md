@@ -35,6 +35,12 @@ PIN version; a short admin database transaction serializes the decision
 with PIN changes. A request reserves its stable identity and exact endpoint
 before review; an unused/rejected reservation stays gated and inert.
 
+To permanently remove a retired or abandoned registration, use **Remove MCP**
+in Gateway Upstreams. This removes its tools, grants and Host port reservation,
+but preserves the recipe, persistent data and operation history. A committed
+installation, unresolved cutover, or unfinished Host operation still blocks
+removal, even if the runtime is stopped or unreachable.
+
 ## Control MCP
 
 Normal Registry review/grants apply to the following tools (no approval tool):
