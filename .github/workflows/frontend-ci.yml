@@ -1,7 +1,7 @@
 name: Manager frontend CI
 on:
   push:
-    branches: [main, feat/public-release, feat/ui-consistency-audit, feat/activity-analytics]
+    branches: [main, feat/public-release, feat/ui-consistency-audit]
     paths:
       - 'admin_ui/**'
       - 'infrastructure_admin/**'
