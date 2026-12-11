@@ -118,7 +118,7 @@ try {
     const button=(name,root=page)=>root.getByRole('button',{name,exact:true})
     const waitRequest=(suffix,check)=>page.waitForRequest(req=>{const url=new URL(req.url());return url.pathname.endsWith(suffix)&&check(Object.fromEntries(url.searchParams))})
     const chooseFilter=async(label,option,root=page)=>{
-      await root.getByRole('combobox',{name:label,exact:true}).click()
+      await root.getByRole('combobox',{name:label}).click()
       await page.getByRole('option',{name:option,exact:true}).click()
     }
     const assertCallRows=async(expected,root=page)=>{
@@ -190,8 +190,6 @@ try {
         await page.screenshot({path:`activity-screenshots/fixture-${name.toLowerCase()}-${mode}-${width}.png`,fullPage:true,animations:'disabled'})
       }
     }
-    // Geometry is checked at both widths above; run the extra interaction cases at desktop.
-    await page.setViewportSize({width:1280,height:900})
     await tab('Analytics').click();await button('Fixture MCP').waitFor()
     const cancellation=waitRequest('/activity/calls',q=>q.source_id==='fixture'&&q.status==='cancelled')
     await button('1 Cancelled').click();await cancellation
@@ -237,7 +235,7 @@ try {
     const analyticsLink=waitRequest('/activity/analytics',q=>q.source_id==='fixture'&&q.tool_id===tool&&q.hours==='168'&&q.profile==='unattended')
     await button('Open Analytics',toolScoped).click();await analyticsLink
     await button('Fixture MCP').waitFor()
-    assert.equal(await page.getByRole('combobox',{name:'Period'}).innerText(),'Last 7 days')
+    assert.equal((await page.getByRole('combobox',{name:'Period'}).innerText()).trim(),'Last 7 days')
     assert.equal(await page.getByRole('dialog').count(),0)
     assert.ok(seen.some(r=>r.path.endsWith('/calls')&&r.q.tool_id===tool))
     assert.ok(seen.some(r=>r.path.endsWith('/calls')&&r.q.source_id==='fixture'))
