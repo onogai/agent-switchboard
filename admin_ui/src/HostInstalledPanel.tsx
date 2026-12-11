@@ -71,7 +71,7 @@ export function HostInstalledPanel({ rows, operations, runtime, onOperation, onR
         const available = installationActions(row, runtime, operations)
         const op = pendingOperation(operations, id)
         const primary = available.start ? 'start' : available.stop ? 'stop' : null
-        return <Box key={id} sx={{ p: 1.5, borderTop: index ? 1 : 0, borderColor: 'divider' }}>
+        return <Box key={id} data-testid={'host-installed-' + id} sx={{ p: 1.5, borderTop: index ? 1 : 0, borderColor: 'divider' }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
             <Box sx={{ flex: 1, minWidth: 0 }}><HostIdentity id={id} recipe={row.recipe} /></Box>
             <Stack direction="row" spacing={.5} useFlexGap flexWrap="wrap" alignItems="center">

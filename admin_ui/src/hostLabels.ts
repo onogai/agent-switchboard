@@ -35,6 +35,6 @@ export const hostRequestLabel = (value: string) => tx(requestNames[value] || val
 export const hostPhaseLabel = (value: string) => tx(phaseNames[value] || value)
 export const hostOperationLabel = (op: HostOperation) =>
   op.status === 'pending' && op.decision_current === false ? tx('Stale request') :
-  op.deployment_committed || op.status === 'succeeded'
+  op.status === 'succeeded'
     ? tx(op.action === 'uninstall' ? 'Uninstalled' : 'Committed')
     : hostRequestLabel(op.status)

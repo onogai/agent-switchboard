@@ -83,7 +83,7 @@ export function HostRecipesPanel({ recipes, onInstall, installEnabled }: { recip
     {feedback && <Alert severity="success" onClose={() => setFeedback('')}>{feedback}</Alert>}
     {add.error && <Alert severity="error" onClose={() => add.reset()}>{add.error.message}</Alert>}
     <Paper variant="outlined">
-      {Object.entries(recipes).map(([id, recipe], index) => <Box key={id} sx={{ p: 1.5, borderTop: index ? 1 : 0, borderColor: 'divider' }}>
+      {Object.entries(recipes).map(([id, recipe], index) => <Box key={id} data-testid={'host-recipe-' + id} sx={{ p: 1.5, borderTop: index ? 1 : 0, borderColor: 'divider' }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <HostIdentity id={id} recipe={recipe} description />
@@ -101,7 +101,7 @@ export function HostRecipesPanel({ recipes, onInstall, installEnabled }: { recip
     {Object.keys(bundled).some(id => !Object.hasOwn(recipes, id)) && <Stack spacing={1}>
       <Typography variant="subtitle1" fontWeight={600}>Tested recipes</Typography>
       {Object.entries(bundled).filter(([id]) => !Object.hasOwn(recipes, id)).map(([id, recipe]) =>
-        <Paper variant="outlined" key={id} sx={{ p: 1.5 }}>
+        <Paper variant="outlined" key={id} data-testid={'host-bundled-' + id} sx={{ p: 1.5 }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
             <Box sx={{ flex: 1, minWidth: 0 }}><HostIdentity id={id} recipe={recipe} description /></Box>
             <Button size="small" disabled={busy} onClick={() => add.mutate(id as keyof typeof bundled)}>{add.isPending && add.variables === id ? 'Importing…' : 'Import recipe'}</Button>

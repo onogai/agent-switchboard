@@ -74,7 +74,7 @@ try {
     return respond({ error: 'Unexpected fixture request: ' + method + ' ' + path }, 404)
   })
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
-  const dialog = () => page.getByRole('dialog')
+  const dialog = () => page.getByRole('dialog').last()
   const waitText = async (value, root = page) => root.getByText(value, { exact: true }).first().waitFor({ state: 'visible' })
   const complete = op => {
     op.status = 'succeeded'; op.phase = 'finished'; op.outcome = 'Fixture operation completed'; op.deployment_committed = true
@@ -88,7 +88,7 @@ try {
     processes.push({ id: op.target, status: 'running', pid: 12 })
   }
   const installFromCatalog = async id => {
-    const row = page.getByText(bundled[id].display_name, { exact: true }).locator('../../..')
+    const row = page.getByTestId('host-recipe-' + id)
     await row.getByRole('button', { name: 'Install', exact: true }).click()
   }
 
@@ -97,10 +97,11 @@ try {
   await button('Install MCP').click()
   await waitText('Import or create a recipe first.', dialog())
   await button('Recipes', dialog()).click()
-  await button('Import recipe').first().click()
-  await waitText('Recipe imported.')
-  await button('Import recipe').click()
-  await waitText('Recipe imported.')
+  for (const id of Object.keys(bundled)) {
+    await button('Import recipe', page.getByTestId('host-bundled-' + id)).click()
+    await page.getByTestId('host-recipe-' + id).waitFor()
+    await page.getByTestId('host-bundled-' + id).waitFor({ state: 'detached' })
+  }
   await installFromCatalog('youtube')
   await button('Review plan', dialog()).click()
   await dialog().getByText(/This installation ID belongs to an existing MCP or add-on/).waitFor()
@@ -145,7 +146,7 @@ try {
   await dialog().getByText(/Current commit:/).waitFor()
   await dialog().getByText(/Pinned commit:/).waitFor()
   await button('Cancel', dialog()).click()
-  const youtubeRow = () => more().locator('../../..')
+  const youtubeRow = () => page.getByTestId('host-installed-youtube2')
   await youtubeRow().getByRole('button', { name: 'Stop', exact: true }).click()
   await button('Confirm', dialog()).click()
   await youtubeRow().getByText('Stopped', { exact: true }).waitFor()
