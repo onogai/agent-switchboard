@@ -130,7 +130,7 @@ async function sameFrame(page,frame,mode,requests) {
   assert.equal(requests.length,count,'theme triggered add-on fetch')
 }
 async function capture(page,engine,width,name,mode) {
-  await page.screenshot({path:resolve(output,[engine,width,name,mode].join('-')+'.png'),animations:'disabled'})
+  await page.screenshot({path:resolve(output,[engine,width,name,mode].join('-')+'.png'),animations:'disabled',fullPage:name==='security'})
 }
 try {
   await ready()
@@ -196,6 +196,37 @@ try {
           await page.getByRole('tab',{name:title,exact:true}).first().click()
           await page.getByRole('heading',{name:title,exact:true}).first().waitFor()
           if(route==='activity')await page.getByRole('button',{name:'Appearance fixture MCP',exact:true}).waitFor()
+          if(route==='security'){
+            await page.getByRole('heading',{name:'Google OAuth',exact:true}).waitFor()
+            await page.getByRole('heading',{name:'MCP access policy',exact:true}).waitFor()
+            const pin=page.getByRole('button',{name:'Change PIN',exact:true})
+            assert.equal(await pin.isDisabled(),true)
+            await page.getByRole('button',{name:'Remove PIN protection',exact:true}).click()
+            assert.equal(await page.getByRole('button',{name:'Remove PIN',exact:true}).isDisabled(),true)
+            await page.getByRole('checkbox',{name:'I confirm that Manager will be accessible without a PIN.'}).waitFor()
+            await page.getByRole('button',{name:'Cancel removal',exact:true}).click()
+            await page.getByLabel('Confirm new PIN').waitFor()
+            const restrict=page.getByRole('checkbox',{name:'Restrict access by IP address'})
+            await restrict.check()
+            await page.getByLabel('Allowed client IP addresses / CIDR').waitFor()
+            assert.equal(await page.getByRole('button',{name:'Save access policy',exact:true}).isDisabled(),true)
+            await restrict.uncheck()
+            assert.equal(await page.getByLabel('Google client secret').getAttribute('type'),'password')
+            const cards=page.locator('.MuiCard-root')
+            assert.equal(await cards.count(),3)
+            const a=await cards.nth(0).boundingBox(),b=await cards.nth(1).boundingBox()
+            assert.ok(a&&b)
+            if(width===390)assert.ok(b.y>=a.y+a.height,'Security forms must stack on mobile')
+            else assert.ok(Math.abs(a.y-b.y)<=2&&b.x>a.x,'Security forms must use desktop columns')
+            if(width===1280){
+              await page.setViewportSize({width:1920,height:844})
+              const bounds=await cards.evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right}}))
+              assert.ok(bounds[2].right-bounds[0].x<=1441&&Math.abs(bounds[0].x-(1920-bounds[2].right))<=2,'Security must share centered Manager width')
+              assert.ok(bounds.every(r=>Math.abs(r.y-bounds[0].y)<=2),'Wide desktop must fit all three security panels')
+              await capture(page,engine,1920,route,'dark')
+              await page.setViewportSize({width,height:844})
+            }
+          }
           await checkTheme(page,'dark');await capture(page,engine,width,route,'dark')
           await choose(page,'light');await checkTheme(page,'light');await capture(page,engine,width,route,'light')
           await choose(page,'dark')
