@@ -13,6 +13,29 @@ const call={id:1,started_at:at,source_id:'fixture',tool_id:tool,profile:'unatten
 const source={id:'fixture',label:'Fixture MCP',revision:1,kind:'external',url:'http://fixture/mcp',enabled:true,status:'online',checked_at:at,error:null,retry_after:null,auth_type:'none',auth_configured:false,discovery_mode:'direct'}
 const profile={id:'unattended',label:'Unattended',enabled:true,public_oauth_enabled:false,private_token_enabled:true}
 const gatewayTool={id:tool,source_id:'fixture',upstream_name:tool.split('/')[1],parent_id:null,public_name:'fixture_search',title:null,description:'Fixture only',description_override:null,effects:'read_only',status:'approved',approval_status:'approved',present:true,aliases:[],grants:['unattended'],executable_profiles:['unattended'],input_schema:{type:'object',properties:{}},output_schema:null,annotations:{readOnlyHint:true},meta:null,observed:{},fixed_args:{},source_enabled:true,source_status:'online'}
+// Representative visual fixture: four actual observations, two tagged.
+const visualCalls=[
+  {...call,duration_ms:300},
+  {...call,id:2,started_at:'2026-12-11T07:00:00+00:00',tool_id:'fixture/read',duration_ms:100,status:'success',error_kind:null,response_bytes:100},
+  {...call,id:3,started_at:'2026-12-11T04:00:00+00:00',tool_id:'fixture/list',duration_ms:50,status:'success',error_kind:null,response_bytes:200,correlation_id:null},
+  {...call,id:4,started_at:'2026-12-10T21:00:00+00:00',tool_id:'fixture/check',duration_ms:50,status:'cancelled',error_kind:null,response_bytes:null,correlation_id:null},
+]
+const visualGroup={observed_calls:2,success_calls:1,error_calls:1,cancelled_calls:0,unknown_outcome_calls:0,error_rate:.5,avg_duration_ms:200,known_response_calls:2,avg_response_bytes:50,total_response_bytes:100}
+const visualBounds={start:'2026-12-10T10:15:00+00:00',end:'2026-12-11T10:15:00+00:00'}
+const visualSeries=Array.from({length:25},(_,i)=>{
+  const left=Date.parse('2026-12-10T10:00:00+00:00')+i*3600000,right=left+3600000
+  const matching=visualCalls.filter(c=>Date.parse(c.started_at)>=left&&Date.parse(c.started_at)<right)
+  return {bucket:left/1000,start:new Date(Math.max(left,Date.parse(visualBounds.start))).toISOString(),
+    end:new Date(Math.min(right,Date.parse(visualBounds.end))).toISOString(),partial:i===0||i===24,
+    observed_calls:matching.length,success_calls:matching.filter(c=>c.status==='success').length,
+    error_calls:matching.filter(c=>c.status==='error').length,cancelled_calls:matching.filter(c=>c.status==='cancelled').length,unknown_outcome_calls:0}
+})
+// A separate 52-source scenario exercises a genuine 50-row page and Back.
+const pagingRows=Array.from({length:50},(_,i)=>{
+  const id='alpha-'+String(i).padStart(2,'0')
+  return {...empty,group_id:id,source_id:id,observed_calls:1,error_calls:1,error_rate:1,avg_duration_ms:10,p95_duration_ms:10}
+})
+const pagingLabels=Object.fromEntries(pagingRows.map(r=>[r.source_id,'Fixture '+r.source_id]))
 const browser=await chromium.launch({headless:true})
 try {
   let ready=false
@@ -39,10 +62,19 @@ try {
       seen.push({path,q})
       if(fixtureMode==='error')return respond({error:'Activity observations are unavailable'},503)
       if(fixtureMode==='loading')await sleep(500)
-      const isEmpty=fixtureMode==='empty',m=isEmpty?empty:metrics,offset=Number(q.offset||0)
-      const common={total:isEmpty?0:offset?51:51,offset,limit:50,next_offset:!isEmpty&&!offset?50:null,offset_capped:false,bounds:{start:'2026-12-10T10:00:00+00:00',end:'2026-12-11T10:00:00+00:00'},filters:{source_id:['fixture'],tool_id:[tool],profile:['unattended']},truncated_filters:[],source_labels:{fixture:'Fixture MCP',unused:'Unused MCP'},profile_labels:{unattended:'Unattended'},tool_labels:{[tool]:'Fixture search'}}
-      if(path.endsWith('/analytics'))return respond({...common,summary:m,error_breakdown:isEmpty?{}:{timeout:1},series:[{bucket:1,start:at,end:'2026-12-11T10:00:00+00:00',partial:true,...m}],rows:isEmpty?[]:[{...m,group_id:q.grouping==='tool'?tool:'fixture',source_id:'fixture',p95_duration_ms:300},{...empty,group_id:'unused',source_id:'unused',p95_duration_ms:null}]})
-      if(path.endsWith('/executions'))return respond({...common,coverage:{observed_calls:4,tagged_observed_calls:2},rows:isEmpty?[]:[{...m,correlation_id:tag,first_started_at:at,last_started_at:at,distinct_mcps:1}]})
+      const isEmpty=fixtureMode==='empty',visual=fixtureMode==='visual',paging=fixtureMode==='pagination',offset=Number(q.offset||0)
+      const m=isEmpty?empty:metrics
+      const common={total:isEmpty?0:2,offset,limit:50,next_offset:null,offset_capped:false,bounds:visualBounds,filters:{source_id:['fixture'],tool_id:[tool],profile:['unattended']},truncated_filters:[],source_labels:{fixture:'Fixture MCP',unused:'Unused MCP'},profile_labels:{unattended:'Unattended'},tool_labels:{[tool]:'Fixture search'}}
+      if(visual&&path.endsWith('/calls'))return respond({...common,total:visualCalls.length,summary:metrics,error_breakdown:{timeout:1},rows:visualCalls,correlation_sources:[source.id]})
+      if(paging&&path.endsWith('/analytics')){
+        const rows=[...pagingRows,{...metrics,group_id:'fixture',source_id:'fixture',p95_duration_ms:300},{...empty,group_id:'unused',source_id:'unused',p95_duration_ms:null}]
+        return respond({...common,total:52,next_offset:offset===0?50:null,source_labels:{...common.source_labels,...pagingLabels},
+          summary:{...metrics,observed_calls:54,error_calls:51,error_rate:51/54,avg_duration_ms:1000/54},
+          error_breakdown:{timeout:51},series:visualSeries.map((b,i)=>i===1?{...b,observed_calls:50,error_calls:50}:b),
+          rows:rows.slice(offset,offset+50)})
+      }
+      if(path.endsWith('/analytics'))return respond({...common,summary:m,error_breakdown:isEmpty?{}:{timeout:1},series:isEmpty?visualSeries.map(b=>({...b,observed_calls:0,success_calls:0,error_calls:0,cancelled_calls:0})):visualSeries,rows:isEmpty?[]:[{...m,group_id:q.grouping==='tool'?tool:'fixture',source_id:'fixture',p95_duration_ms:300},{...empty,group_id:'unused',source_id:'unused',p95_duration_ms:null}]})
+      if(path.endsWith('/executions'))return respond({...common,total:isEmpty?0:1,coverage:{observed_calls:isEmpty?0:4,tagged_observed_calls:isEmpty?0:2},rows:isEmpty?[]:[{...visualGroup,correlation_id:tag,first_started_at:visualCalls[1].started_at,last_started_at:at,distinct_mcps:1}]})
       if(path.endsWith('/calls'))return respond({...common,total:isEmpty?0:1,next_offset:null,summary:isEmpty?empty:{...metrics,observed_calls:1,success_calls:0,error_calls:1,cancelled_calls:0,error_rate:1,known_response_calls:1,avg_response_bytes:0,total_response_bytes:0},error_breakdown:isEmpty?{}:{timeout:1},rows:isEmpty?[]:[call],correlation_sources:[source.id]})
       return respond({error:'Unexpected Activity fixture route'},404)
     })
@@ -52,9 +84,10 @@ try {
     await page.goto(base+'/admin/activity')
     await button('Fixture MCP').waitFor()
     assert.equal(await tab('Analytics').getAttribute('aria-selected'),'true')
+    fixtureMode='pagination'
     const sortRequest=waitRequest('/activity/analytics',q=>q.sort==='error_rate'&&q.direction==='desc')
     await button('Error rate').focus();await page.keyboard.press('Enter');await sortRequest
-    await button('Fixture MCP').waitFor()
+    await button('Fixture alpha-00').waitFor()
     const nextRequest=waitRequest('/activity/analytics',q=>q.offset==='50');await button('Next').click();await nextRequest
     await button('Fixture MCP').waitFor()
     const callsRequest=waitRequest('/activity/calls',q=>q.source_id==='fixture'&&q.status==='error')
@@ -72,6 +105,11 @@ try {
     // Check restored sort/page by the visible accessible state and page count.
     assert.equal(await page.getByRole('columnheader',{name:'Error rate'}).getAttribute('aria-sort'),'descending')
     assert.equal(await button('Previous').isEnabled(),true)
+    // Separate visual evidence from the synthetic paging exercise.
+    fixtureMode='visual'
+    await button('Previous').click()
+    await button('Fixture MCP').waitFor()
+    await page.getByText('1–2 / 2',{exact:true}).waitFor()
     for(const width of [1280,390]){
       await page.setViewportSize({width,height:900})
       for(const name of ['Analytics','Executions','Calls']){
@@ -79,7 +117,7 @@ try {
         await page.locator('table').first().waitFor()
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${name} ${mode} overflows at ${width}`)
         const period=page.getByRole('combobox',{name:'Period'});const box=await period.boundingBox();assert.ok(box&&box.x>=0&&box.x+box.width<=width+1)
-        await page.screenshot({path:`activity-screenshots/fixture-${name.toLowerCase()}-${mode}-${width}.png`,fullPage:true})
+        await page.screenshot({path:`activity-screenshots/fixture-${name.toLowerCase()}-${mode}-${width}.png`,fullPage:true,animations:'disabled'})
       }
     }
     await tab('Analytics').click();await button('Fixture MCP').waitFor()
