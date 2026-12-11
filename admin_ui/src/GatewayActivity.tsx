@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Tab, Tabs, Typography } from '@mui/material'
 import { useNavigate, useSearchParams } from 'react-router'
 import { tx } from './i18n'
+import { managerPageSx } from './adminLayout'
 import { Analytics } from './activity/Analytics'
 import { Executions } from './activity/Executions'
 import { Calls } from './activity/Calls'
@@ -30,11 +31,13 @@ export function ActivityPage() {
     const nextScope=row?{...scope,source_id:row.source_id,tool_id:analytics.grouping==='tool'?row.group_id:scope.tool_id}:scope
     drill({...resetPages(state,nextScope),view:'calls',calls:{status,correlation_id:'',offset:0}})
   }
-  return <Stack spacing={2} sx={{minWidth:0,width:'100%'}}>
-    <Typography variant="h5" fontWeight={750}>{tx('Activity')}</Typography>
-    <Tabs value={view} variant="scrollable" scrollButtons="auto" aria-label={tx('Activity views')} onChange={(_,value:View)=>{setHistory([]);setState(s=>({...s,view:value,executions:{...s.executions,correlation_id:'',detailOffset:0}}))}}>
+  return <Stack spacing={1.5} sx={managerPageSx}>
+    <Stack direction={{xs:'column',sm:'row'}} alignItems={{xs:'stretch',sm:'center'}} gap={{xs:0.5,sm:2}} sx={{minWidth:0}}>
+      <Typography variant="h5" fontWeight={750}>{tx('Activity')}</Typography>
+      <Tabs sx={{minHeight:36,minWidth:0,'& .MuiTab-root':{minHeight:36,minWidth:0,px:1.5,py:0.75,textTransform:'none'}}} value={view} variant="scrollable" scrollButtons="auto" aria-label={tx('Activity views')} onChange={(_,value:View)=>{setHistory([]);setState(s=>({...s,view:value,executions:{...s.executions,correlation_id:'',detailOffset:0}}))}}>
       <Tab value="analytics" label={tx('Analytics')}/><Tab value="executions" label={tx('Executions')}/><Tab value="calls" label={tx('Calls')}/>
-    </Tabs>
+      </Tabs>
+    </Stack>
     {history.length>0&&!(view==='executions'&&executions.correlation_id)&&<Button size="small" sx={{alignSelf:'flex-start'}} onClick={back}>{tx('Back')}</Button>}
     {view==='analytics'&&<Analytics scope={scope} selection={analytics} onScope={onScope} onReset={onReset} onSelection={value=>setState(s=>({...s,analytics:value}))} onCalls={openCalls}/>}
     {view==='executions'&&<Executions scope={scope} selection={executions} onScope={onScope} onReset={onReset} onSelection={value=>setState(s=>({...s,executions:value}))} onOpen={openExecution} onCalls={correlation_id=>drill({...state,view:'calls',calls:{status:'',correlation_id,offset:0}})} onBack={back}/>}
@@ -60,7 +63,7 @@ export function ActivityPanel({ scope:fixed = {}, onNavigate }: { scope?:Activit
 export function ActivityDialog({ scope,onClose }: { scope:ActivityScope;onClose:()=>void }) {
   return <Dialog open onClose={onClose} fullWidth maxWidth="lg" sx={{'& .MuiDialog-paper':{m:{xs:1,sm:4},width:{xs:'calc(100% - 16px)',sm:'calc(100% - 64px)'}}}}>
     <DialogTitle sx={{overflowWrap:'anywhere'}}>{tx('Activity')} · {scope.task_id||scope.tool_id||scope.source_id}</DialogTitle>
-    <DialogContent dividers><ActivityPanel key={JSON.stringify(scope)} scope={scope} onNavigate={onClose}/></DialogContent>
+    <DialogContent dividers sx={{px:{xs:1.5,sm:2},py:1.5}}><ActivityPanel key={JSON.stringify(scope)} scope={scope} onNavigate={onClose}/></DialogContent>
     <DialogActions><Button onClick={onClose}>{tx('Close')}</Button></DialogActions>
   </Dialog>
 }

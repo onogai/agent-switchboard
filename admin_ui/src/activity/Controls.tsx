@@ -1,4 +1,7 @@
 import { Alert, Box, Button, CircularProgress, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import { RefreshRounded } from '@mui/icons-material'
+import { useQuery } from '@tanstack/react-query'
+import { adminApi, type GatewaySource } from '../adminApi'
 import type { ReactNode } from 'react'
 import { tx } from '../i18n'
 import type { ActivityPageResult, ObservedMetrics } from './contracts'
@@ -6,35 +9,69 @@ import type { FixedScope, Scope } from './model'
 import { previousOffset } from './model'
 import { bytes, errorLabel, number, rate, responseCoverage } from './format'
 
-export const filterWidth = { width: { xs: '100%', sm: 180 }, minWidth: 0, maxWidth: '100%' }
-export const filterLayout = { minWidth: 0, '& .MuiInputBase-root': { minWidth: 0 } }
+// Match Gateway's outlined surfaces, muted headers, and dense desktop rows.
+export const activityTableFrameSx = { width: '100%', maxWidth: '100%', minWidth: 0, overflowX: 'auto', bgcolor: 'background.paper' } as const
+export const activityTableSx = {
+  '& .MuiTableCell-root': { px: 1.5, py: 0.6, borderColor: 'divider', verticalAlign: 'middle' },
+  '& .MuiTableCell-head': { bgcolor: 'action.hover', color: 'text.secondary', fontSize: 12, fontWeight: 600 },
+  '& .MuiTableBody-root .MuiTableRow-root': { height: { sm: 46 } },
+  '& .MuiTableCell-alignRight': { fontVariantNumeric: 'tabular-nums' },
+  '& .MuiTableBody-root .MuiTableRow-root:last-child .MuiTableCell-root': { borderBottom: 0 },
+} as const
+export const activityValueSx = {
+  minWidth: 0, minHeight: { xs: 36, sm: 22 }, px: 0.5, py: 0,
+  color: 'text.primary', fontSize: 13, lineHeight: 1.35, fontWeight: 600,
+  fontVariantNumeric: 'tabular-nums', textTransform: 'none',
+  '&:hover': { bgcolor: 'action.hover', textDecoration: 'underline' },
+} as const
+export const activityNameSx = {
+  ...activityValueSx, px: 0, fontWeight: 700, fontVariantNumeric: 'normal',
+  textAlign: 'left', justifyContent: 'flex-start', overflowWrap: 'anywhere',
+} as const
+export const filterWidth = {
+  flex: { xs: '1 1 calc(50% - 8px)', sm: '0 1 152px' }, width: { xs: 'calc(50% - 8px)', sm: 152 }, minWidth: 0, maxWidth: '100%',
+  '& .MuiInputBase-root': { minHeight: { xs: 40, md: 36 }, minWidth: 0 },
+  '& .MuiSelect-select': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+} as const
+export const filterLayout = { minWidth: 0, rowGap: 1.5 }
+export const filterSelectProps = { InputLabelProps: { shrink: true }, SelectProps: { displayEmpty: true } }
+const toolbarButtonSx = { minHeight: { xs: 40, md: 36 }, whiteSpace: 'nowrap' } as const
+const indexSources = (data: { sources: GatewaySource[] }) => new Map(data.sources.map(source => [source.id, source]))
+// Reuse Gateway's catalog query/cache for icons only; missing metadata must not block Activity.
+export function useActivitySources() {
+  return useQuery({ queryKey: ['gateway-sources'], queryFn: adminApi.sources, select: indexSources, staleTime: 60_000 }).data
+}
 const options = (values: string[], selected: string) => Array.from(new Set([...values, ...(selected ? [selected] : [])])).sort()
 export const hasLabel = (id: string, labels?: Record<string, string>) => Boolean(labels && Object.prototype.hasOwnProperty.call(labels,id))
 export const registryLabel = (id: string, labels?: Record<string, string>) => hasLabel(id,labels) ? labels![id] || id : id
 
-export function Filters({ scope, fixed = {}, data, onChange, onReset, children }: {
+export function Filters({ scope, fixed = {}, data, onChange, onReset, onRefresh, refreshDisabled, children, extra }: {
   scope: Scope; fixed?: FixedScope; data?: ActivityPageResult<unknown>; onChange: (patch: Partial<Scope>) => void;
-  onReset: () => void; children?: ReactNode
+  onReset: () => void; onRefresh: () => void; refreshDisabled?: boolean; children?: ReactNode; extra?: ReactNode
 }) {
   const sources = options([...(data?.filters.source_id || []), ...Object.keys(data?.source_labels || {})], scope.source_id)
   const tools = options(data?.filters.tool_id || [], scope.tool_id)
   const profiles = options([...(data?.filters.profile || []), ...Object.keys(data?.profile_labels || {})], scope.profile)
   return <>
     <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center" useFlexGap sx={filterLayout}>
-      <TextField select size="small" sx={filterWidth} label={tx('Period')} value={scope.hours} onChange={e => onChange({hours: Number(e.target.value)})}>
+      <TextField select size="small" {...filterSelectProps} sx={filterWidth} label={tx('Period')} value={scope.hours} onChange={e => onChange({hours: Number(e.target.value)})}>
         {[[1, 'Last hour'], [24, 'Last 24 hours'], [168, 'Last 7 days'], [720, 'Last 30 days']].map(([value,label]) => <MenuItem key={value} value={value}>{tx(String(label))}</MenuItem>)}
       </TextField>
-      <TextField select size="small" sx={filterWidth} label="MCP" value={scope.source_id} disabled={Boolean(fixed.source_id || fixed.tool_id)} onChange={e => onChange({source_id: e.target.value})}>
+      <TextField select size="small" {...filterSelectProps} sx={filterWidth} label="MCP" value={scope.source_id} disabled={Boolean(fixed.source_id || fixed.tool_id)} onChange={e => onChange({source_id: e.target.value})}>
         <MenuItem value="">{tx('All MCPs')}</MenuItem>{sources.map(id => <MenuItem key={id} value={id}>{registryLabel(id,data?.source_labels)!==id ? `${registryLabel(id,data?.source_labels)} · ${id}` : id}</MenuItem>)}
       </TextField>
       {children}
-      <TextField select size="small" sx={filterWidth} label={tx('Tool')} value={scope.tool_id} disabled={Boolean(fixed.tool_id)} onChange={e => onChange({tool_id: e.target.value})}>
+      <TextField select size="small" {...filterSelectProps} sx={filterWidth} label={tx('Tool')} value={scope.tool_id} disabled={Boolean(fixed.tool_id)} onChange={e => onChange({tool_id: e.target.value})}>
         <MenuItem value="">{tx('All tools')}</MenuItem>{tools.filter(id => id === scope.tool_id || !scope.source_id || id.startsWith(scope.source_id + '/')).map(id => <MenuItem key={id} value={id} sx={{overflowWrap:'anywhere',whiteSpace:'normal'}}>{id}</MenuItem>)}
       </TextField>
-      <TextField select size="small" sx={filterWidth} label={tx('Profile')} value={scope.profile} onChange={e => onChange({profile:e.target.value})}>
+      <TextField select size="small" {...filterSelectProps} sx={filterWidth} label={tx('Profile')} value={scope.profile} onChange={e => onChange({profile:e.target.value})}>
         <MenuItem value="">{tx('All profiles')}</MenuItem>{profiles.map(id => <MenuItem key={id} value={id}>{registryLabel(id,data?.profile_labels)!==id ? `${registryLabel(id,data?.profile_labels)} · ${id}` : id}</MenuItem>)}
       </TextField>
-      <Button size="small" onClick={onReset}>{tx('Reset filters')}</Button>
+      {extra}
+      <Stack direction="row" gap={1} flexWrap="wrap" useFlexGap>
+        <Button size="small" variant="outlined" sx={toolbarButtonSx} onClick={onReset}>{tx('Reset filters')}</Button>
+        <Button size="small" variant="outlined" sx={toolbarButtonSx} startIcon={<RefreshRounded />} disabled={refreshDisabled} onClick={onRefresh}>{tx('Refresh')}</Button>
+      </Stack>
     </Stack>
     {!!data?.truncated_filters.length && <Typography variant="caption" color="text.secondary">{tx('Filter options are limited; narrow the MCP or period.')}</Typography>}
   </>
@@ -75,7 +112,7 @@ export function OutcomeDetails({ metrics, breakdown, onErrors, onCancelled }: { 
 export function PeriodSummary({ metrics }: { metrics: ObservedMetrics }) {
   return <Stack direction="row" gap={2} flexWrap="wrap" useFlexGap alignItems="baseline">
     <Typography variant="body2"><strong>{number(metrics.observed_calls)}</strong> {tx('Observed calls')}</Typography>
-    <Typography variant="body2"><strong>{number(metrics.error_calls)} · {rate(metrics.error_rate)}</strong> {tx('Errors')}</Typography>
+    <Typography variant="body2"><Box component="strong" sx={{color:metrics.error_calls?'error.main':'text.primary'}}>{number(metrics.error_calls)} · {rate(metrics.error_rate)}</Box> {tx('Errors')}</Typography>
     <Typography variant="body2"><strong>{bytes(metrics.total_response_bytes)}</strong> {tx('Response volume')}{responseCoverage(metrics) && <Typography component="span" variant="caption" color="text.secondary"> · {responseCoverage(metrics)}</Typography>}</Typography>
   </Stack>
 }

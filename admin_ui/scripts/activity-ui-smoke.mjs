@@ -173,14 +173,34 @@ try {
     await button('First page').click()
     await button('Fixture MCP').waitFor()
     await page.getByText('1–2 / 2',{exact:true}).waitFor()
-    for(const width of [1280,390]){
+    for(const width of [1920,1280,390]){
       await page.setViewportSize({width,height:900})
       for(const name of ['Analytics','Executions','Calls']){
         await tab(name).click()
-        await page.locator('table').first().waitFor()
+        const table=page.locator('table').first()
+        await table.waitFor()
+        const surface=await table.evaluate(el=>{
+          const frame=el.parentElement, root=getComputedStyle(document.documentElement)
+          const rgb=hex=>'rgb('+[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(', ')+')'
+          const rect=frame.getBoundingClientRect()
+          return {paper:frame.classList.contains('MuiPaper-root'),surface:getComputedStyle(frame).backgroundColor,
+            expectedSurface:rgb(root.getPropertyValue('--sb-surface').trim()),radius:parseFloat(getComputedStyle(frame).borderRadius),
+            header:getComputedStyle(el.querySelector('thead th')).backgroundColor,expectedHeader:rgb(root.getPropertyValue('--sb-hover').trim()),
+            width:rect.width,left:rect.left,right:innerWidth-rect.right}
+        })
+        assert.ok(surface.paper&&surface.radius>0,`${name} must use an outlined Paper table`)
+        assert.equal(surface.surface,surface.expectedSurface)
+        assert.equal(surface.header,surface.expectedHeader)
+        if(width===1920)assert.ok(surface.width<=1441&&Math.abs(surface.left-surface.right)<=2,'Activity must share the centered Gateway page width')
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${name} ${mode} overflows at ${width}`)
         const period=page.getByRole('combobox',{name:'Period'});const box=await period.boundingBox();assert.ok(box&&box.x>=0&&box.x+box.width<=width+1)
         if(name==='Analytics'){
+          await table.locator('tbody tr').first().getByTestId('CableRoundedIcon').waitFor()
+          if(width>=1280){
+            const grouping=await page.getByRole('combobox',{name:'Group by'}).boundingBox()
+            const refresh=await button('Refresh').boundingBox()
+            assert.ok(grouping&&refresh&&Math.abs(grouping.y-box.y)<12&&Math.abs(refresh.y-box.y)<12,'Analytics filters and actions must fit one desktop row')
+          }
           const chart=page.getByRole('img',{name:'Activity over time; exact counts in table below'})
           const zero=await chart.locator('[data-observed-calls="0"]').first().boundingBox()
           const nonzero=await chart.locator('[data-observed-calls="1"]').first().boundingBox()
@@ -226,6 +246,7 @@ try {
     await toolScoped.getByRole('combobox',{name:'Tool'}).waitFor()
     assert.equal(await toolScoped.getByRole('combobox',{name:'Tool'}).getAttribute('aria-disabled'),'true')
     await assertCallRows([tool],toolScoped)
+    assert.ok(await toolScoped.locator('table').first().evaluate(el=>el.parentElement.classList.contains('MuiPaper-root')),'Scoped calls use the same outlined table')
     const scopedPeriod=waitRequest('/activity/calls',q=>q.tool_id===tool&&q.source_id==='fixture'&&q.hours==='168')
     await chooseFilter('Period','Last 7 days',toolScoped);await scopedPeriod
     await assertCallRows([tool],toolScoped)
@@ -240,6 +261,10 @@ try {
     assert.ok(seen.some(r=>r.path.endsWith('/calls')&&r.q.tool_id===tool))
     assert.ok(seen.some(r=>r.path.endsWith('/calls')&&r.q.source_id==='fixture'))
     assert.deepEqual(errors,[])
+    await page.setViewportSize({width:1920,height:900})
+    await page.goto(base+'/admin/gateway')
+    await button('Activity: fixture').waitFor()
+    await page.screenshot({path:`activity-screenshots/fixture-gateway-${mode}-1920.png`,fullPage:true,animations:'disabled'})
     await page.close()
   }
   console.log('Activity fixture browser smoke passed')

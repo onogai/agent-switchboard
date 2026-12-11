@@ -115,7 +115,7 @@ function Manager({ pinRequired }: { pinRequired: boolean }) {
     </AppBar>
     <Container maxWidth={false} sx={{
       px: embedded ? '0 !important' : { xs: 1.5, md: 3 },
-      py: embedded ? 0 : { xs: 2, md: current === '/gateway' ? 1.25 : 2.5 },
+      py: embedded ? 0 : { xs: 2, md: current === '/gateway' || current === '/activity' ? 1.25 : 2.5 },
       ...(embedded ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } : {}),
     }}>
       <Routes>

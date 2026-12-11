@@ -17,6 +17,7 @@ import { consumeToolLink } from './toolDetailsModel'
 import { ErrorNotice, Loading } from './AdminNotices'
 import { GatewaySourceDialog } from './GatewaySourceDialog'
 import { GatewayVariantDialog } from './GatewayVariantDialog'
+import { managerPageSx } from './adminLayout'
 
 function pretty(value: unknown) { return JSON.stringify(value, null, 2) }
 
@@ -192,7 +193,7 @@ export function GatewayPage() {
     </Menu>
     <Button size="small" variant="contained" startIcon={<AddRounded />} onClick={() => openSource('new')}>{tx('Add MCP')}</Button>
   </Stack>
-  return <Stack spacing={1} sx={{ width: "100%", maxWidth: 1440, mx: "auto", minWidth: 0 }}>
+  return <Stack spacing={1} sx={managerPageSx}>
     {(sources.isLoading || tools.isLoading || profiles.isLoading || sources.error || tools.error || profiles.error) &&
       <Stack direction="row" alignItems="center" justifyContent="space-between" useFlexGap flexWrap="wrap" gap={1}>
         <Typography variant="h5" fontWeight={750}>{tx('Gateway')}</Typography>{gatewayActions}
