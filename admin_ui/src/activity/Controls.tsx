@@ -73,7 +73,7 @@ export function PeriodSummary({ metrics }: { metrics: ObservedMetrics }) {
   return <Stack direction="row" gap={2} flexWrap="wrap" useFlexGap alignItems="baseline">
     <Typography variant="body2"><strong>{number(metrics.observed_calls)}</strong> {tx('Observed calls')}</Typography>
     <Typography variant="body2"><strong>{number(metrics.error_calls)} · {rate(metrics.error_rate)}</strong> {tx('Errors')}</Typography>
-    <Typography variant="body2"><strong><MetricVolume metrics={metrics}/></strong> {tx('Response volume')}</Typography>
+    <Typography variant="body2"><strong>{bytes(metrics.total_response_bytes)}</strong> {tx('Response volume')}{responseCoverage(metrics) && <Typography component="span" variant="caption" color="text.secondary"> · {responseCoverage(metrics)}</Typography>}</Typography>
   </Stack>
 }
 export function ObservationNote() {

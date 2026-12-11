@@ -117,6 +117,13 @@ try {
         await page.locator('table').first().waitFor()
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${name} ${mode} overflows at ${width}`)
         const period=page.getByRole('combobox',{name:'Period'});const box=await period.boundingBox();assert.ok(box&&box.x>=0&&box.x+box.width<=width+1)
+        if(name==='Analytics'){
+          const chart=page.getByRole('img',{name:'Activity over time; exact counts in table below'})
+          const zero=await chart.locator('[data-observed-calls="0"]').first().boundingBox()
+          const nonzero=await chart.locator('[data-observed-calls="1"]').first().boundingBox()
+          assert.equal(await chart.locator('[data-observed-calls]').count(),25)
+          assert.ok(zero&&nonzero&&zero.height<=2&&nonzero.height>zero.height*5,'Zero observations must not render as a full-height bar')
+        }
         await page.screenshot({path:`activity-screenshots/fixture-${name.toLowerCase()}-${mode}-${width}.png`,fullPage:true,animations:'disabled'})
       }
     }

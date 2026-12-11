@@ -13,7 +13,7 @@ function TimeSeries({ buckets }: { buckets: TimeBucket[] }) {
   return <Box sx={{minWidth:0}}>
     <Typography variant="caption" color="text.secondary">{tx('Observed calls by start time')} · {tx('Errors')} / {tx('Cancelled')} · {tx('Edge buckets may be partial')}</Typography>
     <Box role="img" aria-label={tx('Activity over time; exact counts in table below')} sx={{height:76,display:'flex',gap:'2px',alignItems:'flex-end',pt:1}}>
-      {buckets.map(b => <Box key={b.bucket} title={`${bucketTime(b.start)} – ${bucketTime(b.end)}: ${b.observed_calls} ${tx('Observed calls')}, ${b.error_calls} ${tx('Errors')}, ${b.cancelled_calls} ${tx('Cancelled')}${b.partial ? ' · '+tx('Partial') : ''}`} sx={{flex:1,minWidth:0,height:`${100*b.observed_calls/max}%`,minHeight:b.observed_calls ? 2 : 1,display:'flex',flexDirection:'column-reverse',bgcolor:'divider',opacity:b.partial ? .65 : 1}}>
+      {buckets.map(b => <Box key={b.bucket} data-observed-calls={b.observed_calls} title={`${bucketTime(b.start)} – ${bucketTime(b.end)}: ${b.observed_calls} ${tx('Observed calls')}, ${b.error_calls} ${tx('Errors')}, ${b.cancelled_calls} ${tx('Cancelled')}${b.partial ? ' · '+tx('Partial') : ''}`} sx={{flex:1,minWidth:0,height:`${100*b.observed_calls/max}%`,minHeight:b.observed_calls ? '2px' : '1px',display:'flex',flexDirection:'column-reverse',bgcolor:'divider',opacity:b.partial ? .65 : 1}}>
         <Box sx={{flex:b.success_calls,bgcolor:'primary.main'}}/><Box sx={{flex:b.error_calls,bgcolor:'error.main'}}/><Box sx={{flex:b.cancelled_calls,bgcolor:'warning.main'}}/><Box sx={{flex:b.unknown_outcome_calls,bgcolor:'text.secondary'}}/>
       </Box>)}
     </Box>
