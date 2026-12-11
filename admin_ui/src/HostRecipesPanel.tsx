@@ -32,6 +32,10 @@ export function HostRecipesPanel({ recipes, onInstall, installEnabled }: { recip
     save.reset(); setParseError(''); setFeedback('')
     setEditor({ id: id || '', originalId: id, raw: json(id ? recipes[id] : example), mode: 'fields' })
   }
+  let importedId = ''
+  if (editor?.mode === 'json') {
+    try { importedId = recipeText(parse(editor.raw), 'id') } catch { /* incomplete import */ }
+  }
   let value: HostRecipe = {}
   if (editor?.mode === 'fields') value = parse(editor.raw)
   const field = (key: string, text: string) => {
@@ -47,7 +51,8 @@ export function HostRecipesPanel({ recipes, onInstall, installEnabled }: { recip
   const clearAdvanced = () => { setAdvancedRaw(null); setParseError('') }
   const resolvedEditor = () => {
     if (!editor) return null
-    if (editor.mode === 'json' || advancedRaw === null) return editor
+    if (editor.mode === 'json') return { ...editor, id: editor.id || importedId }
+    if (advancedRaw === null) return editor
     const execution = parse(advancedRaw)
     // Keep ordinary fields authoritative when editing only execution details.
     const ordinary = Object.fromEntries(Object.entries(value).filter(([key]) => ['id', 'display_name', 'description', 'icon', 'repository', 'commit'].includes(key)))
@@ -108,7 +113,7 @@ export function HostRecipesPanel({ recipes, onInstall, installEnabled }: { recip
       <DialogTitle>{editor?.originalId ? 'Edit recipe' : 'New recipe'}</DialogTitle>
       {editor && <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
-          <TextField label="Recipe ID" value={editor.id} disabled={!!editor.originalId || save.isPending} error={!!editor.id && !validHostId(editor.id)} helperText="Lowercase letters and digits; start with a letter." onChange={event => setEditor({ ...editor, id: event.target.value })} />
+          <TextField label="Recipe ID" value={editor.id} placeholder={importedId || undefined} disabled={!!editor.originalId || save.isPending} error={!!editor.id && !validHostId(editor.id)} helperText="Lowercase letters and digits; start with a letter." onChange={event => setEditor({ ...editor, id: event.target.value })} />
           {editor.mode === 'fields' ? <>
             <TextField label="Display name" value={recipeText(value, 'display_name')} onChange={event => field('display_name', event.target.value)} />
             <TextField label="Description" value={recipeText(value, 'description')} onChange={event => field('description', event.target.value)} />
@@ -127,7 +132,7 @@ export function HostRecipesPanel({ recipes, onInstall, installEnabled }: { recip
           {save.error && <Alert severity="error">{save.error.message}</Alert>}
         </Stack>
       </DialogContent>}
-      <DialogActions><Button disabled={save.isPending} onClick={() => setEditor(null)}>Cancel</Button><Button variant="contained" disabled={!editor || !validHostId(editor.id) || save.isPending} onClick={submit}>{save.isPending ? 'Saving…' : 'Save'}</Button></DialogActions>
+      <DialogActions><Button disabled={save.isPending} onClick={() => setEditor(null)}>Cancel</Button><Button variant="contained" disabled={!editor || !validHostId(editor.id || importedId) || save.isPending} onClick={submit}>{save.isPending ? 'Saving…' : 'Save'}</Button></DialogActions>
     </Dialog>
     <Dialog open={deleting !== null} onClose={() => !remove.isPending && setDeleting(null)}>
       <DialogTitle>Delete recipe {deleting}?</DialogTitle>

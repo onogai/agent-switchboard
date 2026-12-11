@@ -7,7 +7,7 @@ import { HostRecipesPanel } from './HostRecipesPanel'
 import { HostInstalledPanel } from './HostInstalledPanel'
 import { HostIdentity, HostRawDetails } from './HostPresentation'
 import { hostActionLabel, hostOperationLabel, hostPhaseLabel, hostRequestLabel } from './hostLabels'
-import { isOpenOperation, pendingOperation, recipeName, recipeText, runtimeAccepting, validHostId } from './hostViewModel'
+import { isOpenOperation, pendingOperation, recipeName, recipeText, runtimeAccepting, validHostId, visibleInstallation } from './hostViewModel'
 import { tx } from './i18n'
 
 type Draft = { action: 'install' | 'update' | 'uninstall'; target: string; recipeId: string; installed?: HostInstallation }
@@ -48,12 +48,12 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
   const prepare = useMutation({
     mutationFn: (input: Draft) => adminApi.hostRequest({ action: input.action, target: input.target, ...(input.action === 'uninstall' ? {} : { recipe_id: input.recipeId }) }),
     onSuccess: op => { openReview(op); void refresh() },
-    onError: () => { void refresh() },
+    onError: async () => { await refresh() },
   })
   const decision = useMutation({
     mutationFn: ({ op, approve }: { op: HostOperation; approve: boolean }) => adminApi.hostDecision(op, approve),
     onSuccess: op => { setReview(op); void refresh() },
-    onError: () => { void refresh() },
+    onError: async (_, { op }) => { await Promise.all([refresh(), client.invalidateQueries({ queryKey: ['host-operation', op.id] })]) },
   })
   const reviewQuery = useQuery({ queryKey: ['host-operation', review?.id], queryFn: () => adminApi.hostOperation(review!.id), enabled: !!review, retry: false, refetchInterval: 3000 })
   const currentReview = review && (reviewQuery.data?.id === review.id && reviewQuery.data.digest === review.digest ? reviewQuery.data : review)
@@ -72,7 +72,7 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
   const viewActivity = (target: string | null = null) => { setActivityTarget(target); setTab('activity') }
   const draftRecipe = draft?.recipeId ? catalog[draft.recipeId] : undefined
   const existing = draft && pendingOperation(journal, draft.target)
-  const occupied = draft?.action === 'install' && installed.data?.installations.some(row => row.installation.id === draft.target && (row.installation.installed || row.installation.deferred_operation || row.deployment?.committed_version))
+  const occupied = draft?.action === 'install' && installed.data?.installations.some(row => row.installation.id === draft.target && visibleInstallation(row))
   const error = installed.error || operations.error || recipes.error || runtime.error
   const loading = installed.isLoading || operations.isLoading || recipes.isLoading || runtime.isLoading
   const reviewRecipe = shown?.action === 'uninstall' ? shown.snapshot.plan.installed_recipe as HostRecipe | undefined : shown?.snapshot.recipe
@@ -133,11 +133,12 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
                 {!draft.installed?.recipe_id && <Typography variant="caption" display="block">The original saved recipe is unknown. Select the intended recipe explicitly.</Typography>}
               </Paper>}
               {!hasCatalog ? <Alert severity="info" action={<Button onClick={() => { setDraft(null); setTab('recipes') }}>Recipes</Button>}>Import or create a recipe first.</Alert> : <>
-                <TextField select label="Recipe" value={draft.recipeId} disabled={prepare.isPending} onChange={event => {
+                <TextField select label="Recipe" value={draftRecipe ? draft.recipeId : ''} disabled={prepare.isPending} onChange={event => {
                   const recipeId = event.target.value
                   setDraft({ ...draft, recipeId, target: draft.action === 'install' && (!draft.target || draft.target === draft.recipeId) ? recipeId : draft.target })
                   prepare.reset()
                 }}>
+                  <MenuItem value="" disabled>Choose a recipe</MenuItem>
                   {Object.entries(catalog).map(([id, recipe]) => <MenuItem key={id} value={id}>{recipeName(recipe, id)}{recipeName(recipe, id) !== id ? ' · ' + id : ''}</MenuItem>)}
                 </TextField>
                 {draftRecipe && <Paper variant="outlined" sx={{ p: 1.5 }}>
@@ -155,7 +156,7 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
         </DialogContent>
         <DialogActions>
           <Button disabled={prepare.isPending} onClick={() => setDraft(null)}>Cancel</Button>
-          <Button variant="contained" color={draft.action === 'uninstall' ? 'error' : 'primary'} disabled={prepare.isPending || !!existing || !!occupied || !validHostId(draft.target) || !!operations.error || (draft.action !== 'uninstall' && (!draftRecipe || !canInstall))} onClick={() => prepare.mutate(draft)}>{prepare.isPending ? 'Preparing…' : 'Review plan'}</Button>
+          <Button variant="contained" color={draft.action === 'uninstall' ? 'error' : 'primary'} disabled={prepare.isPending || operations.isFetching || !!existing || !!occupied || !validHostId(draft.target) || !!operations.error || (draft.action !== 'uninstall' && (!draftRecipe || !canInstall))} onClick={() => prepare.mutate(draft)}>{prepare.isPending ? 'Preparing…' : 'Review plan'}</Button>
         </DialogActions>
       </>}
     </Dialog>
@@ -176,7 +177,7 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
             {shown.action !== 'uninstall' && shown.current_deployment_gate === 'closed' && <Alert severity="warning">Deployment committed; Registry gate closed. This does not establish MCP readiness.</Alert>}
             {shown.status === 'deferred' && <Alert severity="warning">Waiting for activation. Use Start on the installation when the runtime is active.</Alert>}
             {shown.outcome && <Alert severity={shown.status === 'failed' ? 'error' : 'info'}>{shown.outcome}</Alert>}
-            {shown.status === 'pending' && <Typography variant="body2" color="text.secondary">Approval authorizes only this exact snapshot. Closing leaves the request pending in Activity.</Typography>}
+            {shown.status === 'pending' && (shown.decision_current === false ? <Alert severity="warning">This request is stale and cannot execute. Create a new request for the current installation.</Alert> : <Typography variant="body2" color="text.secondary">Approval authorizes only this exact snapshot. Closing leaves the request pending in Activity.</Typography>)}
             <Accordion variant="outlined" disableGutters><AccordionSummary expandIcon={<ExpandMoreRounded />}>Technical plan and digest</AccordionSummary><AccordionDetails>
               <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>Digest: {shown.digest}</Typography>
               <HostRawDetails value={shown.snapshot} />
@@ -187,9 +188,9 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
         </DialogContent>
         <DialogActions sx={{ flexWrap: 'wrap' }}>
           <Button disabled={decision.isPending} onClick={() => setReview(null)}>{shown.status === 'pending' ? 'Review later' : 'Close'}</Button>
-          {shown.status === 'pending' && <>
-            <Button color="error" disabled={!pinRequired || decision.isPending || !!reviewQuery.error} onClick={() => decision.mutate({ op: shown, approve: false })}>Reject request</Button>
-            <Button variant="contained" color={shown.action === 'uninstall' ? 'error' : 'primary'} disabled={!pinRequired || decision.isPending || !!reviewQuery.error} onClick={() => decision.mutate({ op: shown, approve: true })}>Approve exact plan</Button>
+          {shown.status === 'pending' && shown.decision_current !== false && <>
+            <Button color="error" disabled={!pinRequired || decision.isPending || reviewQuery.isFetching || !!reviewQuery.error} onClick={() => decision.mutate({ op: shown, approve: false })}>Reject request</Button>
+            <Button variant="contained" color={shown.action === 'uninstall' ? 'error' : 'primary'} disabled={!pinRequired || decision.isPending || reviewQuery.isFetching || !!reviewQuery.error} onClick={() => decision.mutate({ op: shown, approve: true })}>Approve exact plan</Button>
           </>}
         </DialogActions>
       </>}

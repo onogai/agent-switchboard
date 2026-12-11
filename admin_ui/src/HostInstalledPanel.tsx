@@ -5,7 +5,7 @@ import { MoreHorizRounded } from '@mui/icons-material'
 import { adminApi, type HostInstallation, type HostLifecycleAction, type HostOperation, type HostRuntimeStatus } from './adminApi'
 import { HostIdentity, HostRawDetails } from './HostPresentation'
 import { hostActionLabel, hostRequestLabel, hostRuntimeLabel } from './hostLabels'
-import { confirmedStopped, installationActions, installationStatus, pendingLifecycle, pendingOperation } from './hostViewModel'
+import { confirmedStopped, installationActions, installationStatus, pendingLifecycle, pendingOperation, visibleInstallation } from './hostViewModel'
 import { tx } from './i18n'
 
 type Lifecycle = { action: HostLifecycleAction; target?: string }
@@ -42,9 +42,10 @@ export function HostInstalledPanel({ rows, operations, runtime, onOperation, onR
   const stopped = confirmedStopped(runtime)
   const active = runtime?.activation_requested || runtime?.observed.phase === 'active'
   const globalAction = active ? 'disable' : 'enable'
-  const visible = rows.filter(row => row.installation.installed || row.installation.deferred_operation || row.deployment?.committed_version)
+  const visible = rows.filter(visibleInstallation)
   const selected = visible.find(row => row.installation.id === menu?.id)
   const actions = selected && installationActions(selected, runtime, operations)
+  const selectedPrimary = selected && pendingOperation(operations, selected.installation.id)?.status !== 'pending' ? actions?.start ? 'start' : actions?.stop ? 'stop' : null : null
   const lifecycleNotice = (target: string | null) => {
     const latest = runtime?.requests.find(r => r.target === target)
     if (latest?.status === 'failed' || latest?.status === 'cancelled') return <Typography variant="caption" color="error.main" sx={{ overflowWrap: 'anywhere' }}>{hostActionLabel(latest.action)}: {latest.outcome || hostRequestLabel(latest.status)}</Typography>
@@ -89,7 +90,7 @@ export function HostInstalledPanel({ rows, operations, runtime, onOperation, onR
     </Paper>
     <Menu anchorEl={menu?.anchor} open={!!selected} onClose={() => setMenu(null)}>
       {selected && actions && [
-        ...(['start', 'stop', 'restart'] as const).filter(a => actions[a]).map(a => <MenuItem key={a} disabled={mutate.isPending} onClick={() => request(a, selected.installation.id)}>{hostActionLabel(a)}</MenuItem>),
+        ...(['start', 'stop', 'restart'] as const).filter(a => actions[a] && a !== selectedPrimary).map(a => <MenuItem key={a} disabled={mutate.isPending} onClick={() => request(a, selected.installation.id)}>{hostActionLabel(a)}</MenuItem>),
         <MenuItem key="update" disabled={!actions.update} onClick={() => { setMenu(null); onOperation('update', selected) }}>Update</MenuItem>,
         <MenuItem key="uninstall" disabled={!actions.uninstall} onClick={() => { setMenu(null); onOperation('uninstall', selected) }}>Uninstall</MenuItem>,
         <MenuItem key="inspect" onClick={() => { setMenu(null); setDetail({ target: selected.installation.id, view: 'inspect' }) }}>Details</MenuItem>,

@@ -189,6 +189,7 @@ export type HostRecipe = Record<string, unknown>
 export type HostOperation = {
   id: string; target: string; action: string; status: string; phase: string
   digest: string; outcome: string | null; decided_by: string | null
+  decision_current?: boolean
   deployment_committed?: boolean; current_deployment?: boolean; current_deployment_gate?: 'open' | 'closed' | null
   snapshot: { recipe: HostRecipe | null; recipe_id?: string; plan: Record<string, unknown>; expected_revision: number }
 }

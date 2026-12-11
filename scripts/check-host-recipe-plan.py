@@ -6,6 +6,7 @@ Run during cross-repository integration before building either image:
 No network or runtime Host response participates in this check.
 """
 import argparse
+import json
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -15,4 +16,8 @@ core = Path(__file__).resolve().parents[1] / "gateway" / "host_recipe_plan.py"
 host = args.host_checkout / "host" / "recipes.py"
 if core.read_bytes() != host.read_bytes():
     parser.exit(1, "Host recipe planner mismatch: review and update the pinned Core copy\n")
-print("Host recipe planner matches trusted Core copy")
+bundled = json.loads((core.parents[1] / "admin_ui/src/hostBundledRecipes.json").read_text())
+for recipe_id, recipe in bundled.items():
+    if recipe != json.loads((args.host_checkout / "recipes" / (recipe_id + ".json")).read_text()):
+        parser.exit(1, "Bundled recipe differs from pinned Host: " + recipe_id + "\n")
+print("Host recipe planner and bundled recipes match trusted Core copies")

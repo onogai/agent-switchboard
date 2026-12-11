@@ -4,10 +4,11 @@ export const validHostId = (id: string) => /^[a-z][a-z0-9]{0,31}$/.test(id)
 export const recipeText = (recipe: HostRecipe | null | undefined, field: string) =>
   typeof recipe?.[field] === 'string' ? String(recipe[field]) : ''
 export const recipeName = (recipe: HostRecipe | null | undefined, id: string) => recipeText(recipe, 'display_name') || id
-export const isOpenOperation = (op: HostOperation) => ['pending', 'approved', 'running', 'deferred'].includes(op.status)
+export const isOpenOperation = (op: HostOperation) => ['pending', 'approved', 'running', 'deferred'].includes(op.status) && !(op.status === 'pending' && op.decision_current === false)
+export const visibleInstallation = (row: HostInstallation) => !!(row.installation.installed || row.installation.deferred_operation || row.deployment?.committed_version)
 export const isPendingLifecycle = (r: HostLifecycleRequest) => r.status === 'queued' || r.status === 'running'
 export const pendingOperation = (operations: HostOperation[], id: string) =>
-  operations.find(op => op.target === id && isOpenOperation(op))
+  operations.find(op => op.target === id && isOpenOperation(op) && op.status !== 'pending') || operations.find(op => op.target === id && isOpenOperation(op))
 export const pendingLifecycle = (runtime: HostRuntimeStatus | undefined, target: string | null) =>
   runtime?.requests.find(r => r.target === target && isPendingLifecycle(r))
 export const confirmedStopped = (runtime: HostRuntimeStatus | undefined) =>
@@ -33,7 +34,9 @@ export function installationStatus(row: HostInstallation, runtime: HostRuntimeSt
   if (runtime.observed.phase === 'activating' || runtime.observed.phase === 'disabling') return { label: runtime.observed.phase === 'activating' ? 'Starting' : 'Stopping', color: 'info' }
   const process = runtime.observed.processes.find(p => p.id === i.id)?.status
   if (process === 'transitioning') return { label: i.enabled ? 'Starting' : 'Stopping', color: 'info' }
+  if (runtime.physical_execution_permitted === false) return { label: 'Unavailable', color: 'warning', reason: 'Physical Host execution is not permitted.' }
   if (!runtime.activation_requested || runtime.observed.phase === 'passive') return { label: 'Stopped', color: 'default', reason: 'Runtime is passive.' }
+  if (runtime.observed.phase !== 'active') return { label: 'Unavailable', color: 'warning', reason: 'Host runtime is not active.' }
   if (!i.enabled) return { label: 'Stopped', color: 'default', reason: 'Individual activation is disabled.' }
   if (row.source_enabled === false) return { label: 'Disabled', color: 'default', reason: 'Registry source is disabled.' }
   if (process === 'failed' || process === 'exited') return { label: 'Failed', color: 'error', reason: 'MCP process failed or exited.' }
