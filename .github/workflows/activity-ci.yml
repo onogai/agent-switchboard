@@ -1,0 +1,79 @@
+name: Activity focused validation
+on:
+  push:
+    branches: [feat/activity-analytics]
+    paths:
+      - 'gateway/activity*.py'
+      - 'infrastructure_admin/app.py'
+      - 'admin_ui/**'
+      - 'tests/**activity*.py'
+      - '.github/workflows/activity-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: activity-focused-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Activity read-side, Manager API and existing telemetry contracts
+        run: |
+          python -m unittest -v tests.test_activity_reads tests.test_activity_transport tests.test_activity_admin tests.test_gateway_admin
+          python -m unittest -v $(python - <<'PY'
+          import ast
+          from pathlib import Path
+          tree = ast.parse(Path('tests/test_gateway_registry.py').read_text())
+          names = [f'tests.test_gateway_registry.RegistryTests.{node.name}' for cls in tree.body if isinstance(cls, ast.ClassDef) and cls.name == 'RegistryTests' for node in cls.body if isinstance(node, ast.AsyncFunctionDef) and node.name.startswith('test_') and ('activity' in node.name or 'correlation' in node.name)]
+          assert names
+          print(' '.join(names))
+          PY
+          )
+      - name: Representative 100k observations benchmark (actual recorder)
+        run: python -m tests.benchmark_activity_reads | tee activity-benchmark.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: activity-benchmark
+          path: activity-benchmark.json
+          if-no-files-found: ignore
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: admin_ui
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: admin_ui/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: node --experimental-strip-types --test src/activityModel.test.mjs
+      - run: npm run build
+      - name: Activity fixture browser smoke
+        run: |
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps chromium
+          node scripts/activity-ui-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: activity-fixture-screenshots
+          path: admin_ui/activity-screenshots/
+          if-no-files-found: ignore
