@@ -14,7 +14,7 @@ from starlette.responses import FileResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from gateway import admin as gateway_admin
+from gateway import admin as gateway_admin, activity_admin
 from gateway.registry import Registry, RegistryError
 
 from . import auth, http as admin_http, host_api
@@ -191,6 +191,9 @@ def _gateway_routes():
         Route(base + "/tools/{tool_id:path}", guard(gateway_admin.tool_set), methods=["PUT"]),
         Route(base + "/activity", guard(gateway_admin.activity)),
         Route(base + "/activity/sources", guard(gateway_admin.source_activity)),
+        Route(base + "/activity/analytics", guard(activity_admin.analytics)),
+        Route(base + "/activity/executions", guard(activity_admin.executions)),
+        Route(base + "/activity/calls", guard(activity_admin.calls)),
         Route(base + "/audit", guard(gateway_admin.audit)),
         Route(base + "/refresh", guard(gateway_admin.refresh), methods=["POST"]),
     ]

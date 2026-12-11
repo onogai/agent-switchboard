@@ -1,3 +1,5 @@
+import type { AnalyticsRequest, AnalyticsResult, CallsRequest, CallsResult, ExecutionsRequest, ExecutionsResult } from './activity/contracts'
+
 export type IngressPolicy = {
   require_https: boolean
   allowed_ips: string[] | null
@@ -209,7 +211,18 @@ export type HostRuntimeStatus = {
   requests: HostLifecycleRequest[]
 }
 
+function activityRead<T>(view: 'analytics' | 'executions' | 'calls', filters: object) {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== '') query.set(key, String(value))
+  }
+  return request<T>('/gateway/activity/' + view + '?' + query.toString())
+}
+
 export const adminApi = {
+  activityAnalytics: (filters: AnalyticsRequest) => activityRead<AnalyticsResult>('analytics', filters),
+  activityExecutions: (filters: ExecutionsRequest) => activityRead<ExecutionsResult>('executions', filters),
+  activityCalls: (filters: CallsRequest) => activityRead<CallsResult>('calls', filters),
   hostRecipes: () => request<{ recipes: Record<string, HostRecipe> }>('/host/recipes'),
   hostRecipePut: (id: string, value: HostRecipe, createOnly = false) => mutate<HostRecipe>('/host/recipes/' + encodeURIComponent(id) + (createOnly ? '?create_only=1' : ''), 'PUT', value),
   hostRecipeDelete: (id: string) => mutate<{ deleted: string }>('/host/recipes/' + encodeURIComponent(id), 'DELETE', {}),
