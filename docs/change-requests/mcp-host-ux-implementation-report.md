@@ -1,6 +1,6 @@
 # MCP Host — UX & Usability, revision 1: implementation report
 
-Status: implementation and static self-review complete; CI/real acceptance results not yet verified.
+Status: implementation and static self-review complete; all unit/build/browser checks passed; final third-party isolation assertion being revalidated.
 
 ## Scope
 - Manager: compact installed rows, effective status and contextual lifecycle/deployment actions, separate Activity, explicit immutable review and recovery of pending requests, dedicated uninstall flow with retained-state warning.
@@ -30,3 +30,9 @@ Status: implementation and static self-review complete; CI/real acceptance resul
 - Host CI: 15 unit tests passed (including metadata-neutral rendering). Image smoke was still running when recorded. [Run 48680778518](https://github.com/onogai/agent-switchboard-mcp-host/actions/runs/48680778518).
 - Manager frontend: 50 tests and production build passed. Browser step failed before launching Chromium because ubuntu-latest resolved to Ubuntu 26.04, unsupported by Playwright 1.58.2. Pin the frontend runner to Ubuntu 24.04 and rerun. [Run 48680784251](https://github.com/onogai/agent-switchboard/actions/runs/48680784251).
 - Third-party compatibility run already started for this code commit; preserve it rather than scheduling an identical deployment on every frontend-only revision. The existing private-only third-party workflow remains explicitly dispatchable on trusted Host feature branches. [Run 48680784289](https://github.com/onogai/agent-switchboard/actions/runs/48680784289).
+
+## Follow-up CI and failure analysis
+- Core/Manager repeat passed: [run 48681133138](https://github.com/onogai/agent-switchboard/actions/runs/48681133138).
+- Frontend, including browser smoke on desktop and narrow viewport, passed on Ubuntu 24.04: [run 48681132859](https://github.com/onogai/agent-switchboard/actions/runs/48681132859).
+- Host unit and Docker image smoke passed: [run 48680778518](https://github.com/onogai/agent-switchboard-mcp-host/actions/runs/48680778518).
+- Live third-party run installed and discovered both YouTube2 and Finance2, verified CLI/Manager listing parity, executed real representative tool calls, completed stop/start/restart and uninstalled both while preserving identity. The final ordinary YouTube assertion compared a masked Manager API URL against the raw fixture URL. Registry._public_source deliberately redacts HTTP paths. The test is corrected to assert the masked API representation and independently compare exact fixture URL, enabled state, revision, kind and auth type before/after. No product code change. The targeted suite is triggered on this trusted feature branch only for relevant paths; no full infrastructure regression.

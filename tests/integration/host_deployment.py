@@ -639,6 +639,22 @@ def third_party_recipes(checkout):
             "from gateway.registry import Registry; "
             "Registry().set_source('youtube', url='https://example.test/mcp', enabled=False)")
 
+    def ordinary_youtube():
+        # Public Registry responses intentionally redact HTTP URL paths.
+        # Compare the exact fixture endpoint and configuration via trusted
+        # local inspection; never expose actual upstream credentials.
+        result = command("docker", "exec", container("mcp"), "python", "-c",
+                         "import json; from gateway.registry import Registry; "
+                         ""
+                         "r=Registry(); db=r._connect(); "
+                         "row=db.execute(\"SELECT url,enabled,revision,kind,auth_type FROM sources WHERE id='youtube'\").fetchone(); "
+                         "print(json.dumps(dict(row))); db.close()")
+        return json.loads(result.stdout)
+
+    before = ordinary_youtube()
+    require(before["url"] == "https://example.test/mcp" and not before["enabled"],
+            "Ordinary YouTube fixture was not initialized correctly")
+
     def decide(op):
         return client.request(api + "/operations/" + op["id"] + "/decision", method="POST",
                               data={"digest": op["digest"], "approve": True})
@@ -734,8 +750,11 @@ def third_party_recipes(checkout):
                 print("PASS: Manager uninstall of stopped " + target + " retained identity", flush=True)
     sources = client.request("/admin/api/gateway/sources")["sources"]
     youtube = next(s for s in sources if s["id"] == "youtube")
-    require(youtube["url"] == "https://example.test/mcp" and not youtube["enabled"],
-            "Hosted install altered the ordinary YouTube source")
+    require(youtube["url"] == "https://example.test/[hidden]" and not youtube["enabled"],
+            "Manager did not preserve the masked ordinary YouTube source")
+    require(ordinary_youtube() == before,
+            "Hosted install altered the ordinary YouTube source configuration")
+    print("PASS: ordinary YouTube source unchanged (exact endpoint, enabled state and revision)", flush=True)
     client.pin({"current_pin": PIN1, "new_pin": None, "confirm": True})
     require(not failures, "Third-party compatibility failures: " + "; ".join(failures))
 
