@@ -92,12 +92,12 @@ class HostManagement:
                 "current_deployment_gate": gate}
 
     def operation(self, operation_id):
-        op = self.store.get_operation(operation_id)
+        op = self.store.get_operation(operation_id, decision_state=True)
         states = {row["source_id"]: row for row in hd.list_deployments(self.registry._connect)}
         return self._operation_view(op, states.get(op["target"]))
 
     def operations(self, limit=100):
-        operations = self.store.list_operations(limit)
+        operations = self.store.list_operations(limit, decision_state=True)
         states = {row["source_id"]: row for row in hd.list_deployments(self.registry._connect)}
         return [self._operation_view(op, states.get(op["target"])) for op in operations]
 

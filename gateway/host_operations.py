@@ -275,9 +275,10 @@ class OperationStore:
     def _serialize_operation(row):
         return {**dict(row), "snapshot": json.loads(row["snapshot"])}
 
-    def get_operation(self, operation_id):
+    def get_operation(self, operation_id, *, decision_state=False):
         with closing(self.connect()) as db:
-            return self._operation_with_decision_state(db, self._operation_row(db, operation_id))
+            row = self._operation_row(db, operation_id)
+            return self._operation_with_decision_state(db, row) if decision_state else self._serialize_operation(row)
 
     def create_request(self, action, target, recipe_id=None, *, plan_builder=None):
         """Reserve a stable logical ID and snapshot the exact requested recipe.
@@ -347,11 +348,12 @@ class OperationStore:
             op["decision_current"] = self._request_is_current(db, row)
         return op
 
-    def list_operations(self, limit=100):
+    def list_operations(self, limit=100, *, decision_state=False):
         if type(limit) is not int or not 1 <= limit <= 200:
             raise OperationError("Expected operation limit between 1 and 200")
         with closing(self.connect()) as db:
-            return [self._operation_with_decision_state(db, row) for row in db.execute(
+            return [self._operation_with_decision_state(db, row) if decision_state else self._serialize_operation(row)
+                    for row in db.execute(
                 "SELECT * FROM operations ORDER BY rowid DESC LIMIT ?", (limit,))]
 
     def list_installations(self):

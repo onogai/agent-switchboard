@@ -72,6 +72,21 @@ class HostApprovalTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/admin/api/host/recipes")
         self.assertEqual("Example", response.json()["recipes"]["example"]["display_name"])
 
+    async def test_recipe_identity_is_separate_from_registry_target(self):
+        self.app.state.registry.set_source("youtube", url="https://example.test/mcp")
+        headers = await self.csrf()
+        result = await self.client.put("/admin/api/host/recipes/youtube", json=RECIPE, headers=headers)
+        self.assertEqual(200, result.status_code, result.text)
+        existing = await self.client.post("/admin/api/host/operations",
+                                          json={"action": "install", "target": "youtube", "recipe_id": "youtube"}, headers=headers)
+        self.assertEqual(400, existing.status_code, existing.text)
+        self.assertIn("existing source", existing.json()["error"])
+        created = await self.client.post("/admin/api/host/operations",
+                                         json={"action": "install", "target": "youtube2", "recipe_id": "youtube"}, headers=headers)
+        self.assertEqual(201, created.status_code, created.text)
+        self.assertEqual("youtube", created.json()["snapshot"]["recipe_id"])
+        self.assertEqual("youtube2", created.json()["snapshot"]["recipe"]["id"])
+
     async def test_pin_off_rejected_and_snapshot_immutable(self):
         headers = await self.csrf()
         op = await self.create(headers)

@@ -59,6 +59,8 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
   const currentReview = review && (reviewQuery.data?.id === review.id && reviewQuery.data.digest === review.digest ? reviewQuery.data : review)
   // Never replace a just-returned decision with an older pending response.
   const shown = review && currentReview?.status === 'pending' && review.status !== 'pending' ? review : currentReview
+  const reviewVerified = !!review && reviewQuery.data?.id === review.id && reviewQuery.data.digest === review.digest
+  const approvalBlocked = runtime.data?.physical_execution_permitted === false || (shown?.action !== 'uninstall' && !runtimeAccepting(runtime.data))
   const canInstall = runtimeAccepting(runtime.data) && !runtime.error && !operations.error && !installed.error
   const openInstall = (id = '') => {
     prepare.reset()
@@ -75,7 +77,7 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
   const occupied = draft?.action === 'install' && installed.data?.installations.some(row => row.installation.id === draft.target && visibleInstallation(row))
   const error = installed.error || operations.error || recipes.error || runtime.error
   const loading = installed.isLoading || operations.isLoading || recipes.isLoading || runtime.isLoading
-  const reviewRecipe = shown?.action === 'uninstall' ? shown.snapshot.plan.installed_recipe as HostRecipe | undefined : shown?.snapshot.recipe
+  const reviewRecipe = shown?.action === 'uninstall' ? shown.snapshot.plan?.installed_recipe as HostRecipe | undefined : shown?.snapshot.recipe
   const hasCatalog = Object.keys(catalog).length > 0
   return <Stack spacing={2}>
     <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
@@ -97,7 +99,7 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
       </Stack>
       {openOperations.map(op => <OperationRow key={op.id} op={op} onReview={openReview} />)}
     </Paper>}
-    {tab === 'installed' && !installed.isLoading && <HostInstalledPanel rows={installed.data?.installations || []} operations={journal} runtime={runtime.error ? undefined : runtime.data} onOperation={openRow} onReview={openReview} onActivity={viewActivity} />}
+    {tab === 'installed' && !installed.isLoading && <HostInstalledPanel rows={installed.data?.installations || []} operations={journal} runtime={runtime.error || installed.error || operations.error ? undefined : runtime.data} onOperation={openRow} onReview={openReview} onActivity={viewActivity} />}
     {tab === 'recipes' && !recipes.isLoading && <HostRecipesPanel recipes={catalog} onInstall={openInstall} installEnabled={canInstall} />}
     {tab === 'activity' && <Stack spacing={2}>
       {activityTarget && <Chip label={activityTarget} onDelete={() => setActivityTarget(null)} />}
@@ -177,6 +179,7 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
             {shown.action !== 'uninstall' && shown.current_deployment_gate === 'closed' && <Alert severity="warning">Deployment committed; Registry gate closed. This does not establish MCP readiness.</Alert>}
             {shown.status === 'deferred' && <Alert severity="warning">Waiting for activation. Use Start on the installation when the runtime is active.</Alert>}
             {shown.outcome && <Alert severity={shown.status === 'failed' ? 'error' : 'info'}>{shown.outcome}</Alert>}
+            {shown.status === 'pending' && approvalBlocked && <Alert severity="warning">Approval requires a permitted Host start and, for installation or update, active runtime.</Alert>}
             {shown.status === 'pending' && (shown.decision_current === false ? <Alert severity="warning">This request is stale and cannot execute. Create a new request for the current installation.</Alert> : <Typography variant="body2" color="text.secondary">Approval authorizes only this exact snapshot. Closing leaves the request pending in Activity.</Typography>)}
             <Accordion variant="outlined" disableGutters><AccordionSummary expandIcon={<ExpandMoreRounded />}>Technical plan and digest</AccordionSummary><AccordionDetails>
               <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>Digest: {shown.digest}</Typography>
@@ -189,8 +192,8 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
         <DialogActions sx={{ flexWrap: 'wrap' }}>
           <Button disabled={decision.isPending} onClick={() => setReview(null)}>{shown.status === 'pending' ? 'Review later' : 'Close'}</Button>
           {shown.status === 'pending' && shown.decision_current !== false && <>
-            <Button color="error" disabled={!pinRequired || decision.isPending || reviewQuery.isFetching || !!reviewQuery.error} onClick={() => decision.mutate({ op: shown, approve: false })}>Reject request</Button>
-            <Button variant="contained" color={shown.action === 'uninstall' ? 'error' : 'primary'} disabled={!pinRequired || decision.isPending || reviewQuery.isFetching || !!reviewQuery.error} onClick={() => decision.mutate({ op: shown, approve: true })}>Approve exact plan</Button>
+            <Button color="error" disabled={!pinRequired || !reviewVerified || decision.isPending || reviewQuery.isFetching || !!reviewQuery.error} onClick={() => decision.mutate({ op: shown, approve: false })}>Reject request</Button>
+            <Button variant="contained" color={shown.action === 'uninstall' ? 'error' : 'primary'} disabled={!pinRequired || !reviewVerified || approvalBlocked || decision.isPending || reviewQuery.isFetching || !!reviewQuery.error} onClick={() => decision.mutate({ op: shown, approve: true })}>Approve exact plan</Button>
           </>}
         </DialogActions>
       </>}
