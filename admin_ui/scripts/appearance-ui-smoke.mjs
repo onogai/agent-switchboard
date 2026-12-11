@@ -25,11 +25,26 @@ const usage = url=>({
   series:[{start:'2026-12-01T10:00:00Z',...total,utilization:[]},{start:'2026-12-01T11:00:00Z',...total,utilization:[]}],
   tasks:[],task_count:0,next_offset:null,models:[],models_truncated:false,
 })
+const activityMetrics = {observed_calls:1,success_calls:1,error_calls:0,cancelled_calls:0,unknown_outcome_calls:0,error_rate:0,avg_duration_ms:42,known_response_calls:1,avg_response_bytes:120,total_response_bytes:120}
+const activityStart = Date.parse('2026-12-10T10:00:00Z')
+const activitySeries = Array.from({length:24},(_,i)=>({
+  bucket:(activityStart+i*3600000)/1000,start:new Date(activityStart+i*3600000).toISOString(),
+  end:new Date(activityStart+(i+1)*3600000).toISOString(),partial:false,
+  observed_calls:i===23?1:0,success_calls:i===23?1:0,error_calls:0,cancelled_calls:0,unknown_outcome_calls:0,
+}))
+const activityAnalytics = {
+  total:1,offset:0,limit:50,next_offset:null,offset_capped:false,
+  bounds:{start:activitySeries[0].start,end:activitySeries.at(-1).end},
+  filters:{source_id:['appearance'],tool_id:['appearance/read'],profile:['unattended']},
+  truncated_filters:[],source_labels:{appearance:'Appearance fixture MCP'},profile_labels:{unattended:'Unattended'},tool_labels:{},
+  summary:activityMetrics,error_breakdown:{},series:activitySeries,
+  rows:[{...activityMetrics,group_id:'appearance',source_id:'appearance',p95_duration_ms:42}],
+}
 const managerData = {
   '/addon-ui':{panels},
   '/gateway/profiles':{profiles:[]},'/gateway/sources':{sources:[]},'/gateway/tools':{tools:[]},
   '/gateway/activity/sources':{sources:[]},
-  '/gateway/activity':{events:[],filters:{source_id:[],tool_id:[],profile:[],status:[]},summary:{calls:0,errors:0,avg_duration_ms:null,request_bytes:null,response_bytes:null}},
+  '/gateway/activity/analytics':activityAnalytics,
   '/gateway/oauth':{configured:false,public_origin:'',client_id:'',allowed_email:'',client_secret_configured:false},
   '/security/ingress':{configured:false,policy:{require_https:false,allowed_ips:null,trusted_proxies:[]}},
   '/host/recipes':{recipes:{}},'/host/installed':{installations:[]},'/host/operations':{operations:[]},
@@ -180,6 +195,7 @@ try {
         for(const [route,title] of [['gateway','Gateway'],['activity','Activity'],['host','MCP Host'],['security','Security']]){
           await page.getByRole('tab',{name:title,exact:true}).first().click()
           await page.getByRole('heading',{name:title,exact:true}).first().waitFor()
+          if(route==='activity')await page.getByRole('button',{name:'Appearance fixture MCP',exact:true}).waitFor()
           await checkTheme(page,'dark');await capture(page,engine,width,route,'dark')
           await choose(page,'light');await checkTheme(page,'light');await capture(page,engine,width,route,'light')
           await choose(page,'dark')

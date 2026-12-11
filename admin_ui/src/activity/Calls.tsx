@@ -7,7 +7,7 @@ import type { CallRow } from './contracts'
 import type { CallSelection, CallStatus, FixedScope, Scope } from './model'
 import { PAGE_SIZE, validCorrelation } from './model'
 import { bytes, duration, errorLabel, number, statusLabel, time } from './format'
-import { Filters, filterWidth, ObservationNote, OutcomeDetails, Pagination, QueryState, sourceName, hasLabel } from './Controls'
+import { Filters, filterWidth, ObservationNote, OutcomeDetails, Pagination, QueryState, registryLabel, hasLabel } from './Controls'
 
 function CallDetails({ call, onClose, onExecution }: { call:CallRow; onClose:()=>void; onExecution?:(id:string)=>void }) {
   const [copied,setCopied]=useState(false)
@@ -47,18 +47,18 @@ export function Calls({ scope, selection, fixed = {}, chronological = false, onS
     {valid&&data&&!query.isError&&<>
       <Typography variant="body2"><strong>{number(data.total)}</strong> {tx('Matching observed calls')}{chronological?' · '+tx('Ordered by call start, not execution sequence'):''}</Typography>
       <OutcomeDetails metrics={data.summary} breakdown={data.error_breakdown} onErrors={chronological?undefined:()=>change({status:'error'})} onCancelled={chronological?undefined:()=>change({status:'cancelled'})}/>
-      {chronological&&data.correlation_sources&&<Box component="details"><Box component="summary" sx={{cursor:'pointer',typography:'body2'}}>{tx('Observed MCPs')}</Box><Typography variant="body2" sx={{overflowWrap:'anywhere',pl:2}}>{data.correlation_sources.map(id=>sourceName(id,data.source_labels)).join(', ')||'—'}{data.correlation_sources_truncated?' …':''}</Typography></Box>}
+      {chronological&&data.correlation_sources&&<Box component="details"><Box component="summary" sx={{cursor:'pointer',typography:'body2'}}>{tx('Observed MCPs')}</Box><Typography variant="body2" sx={{overflowWrap:'anywhere',pl:2}}>{data.correlation_sources.map(id=>registryLabel(id,data.source_labels)).join(', ')||'—'}{data.correlation_sources_truncated?' …':''}</Typography></Box>}
       <TableContainer sx={{maxWidth:'100%',overflowX:'auto',maxHeight:{xs:'none',sm:'60vh'}}}><Table size="small" stickyHeader sx={{minWidth:710}}>
         <TableHead><TableRow><TableCell>{tx('Time')}</TableCell><TableCell>{tx('MCP / Tool')}</TableCell><TableCell>{tx('Profile')}</TableCell><TableCell align="right">{tx('Duration')}</TableCell><TableCell align="right">{tx('Response size')}</TableCell><TableCell>{tx('Status')}</TableCell></TableRow></TableHead>
         <TableBody>{data.rows.map(call=><TableRow key={call.id} hover>
           <TableCell sx={{whiteSpace:'nowrap'}}>{time(call.started_at)}</TableCell>
-          <TableCell sx={{minWidth:200,maxWidth:300,overflowWrap:'anywhere'}}><Typography variant="caption" display="block" color="text.secondary">{sourceName(call.source_id,data.source_labels)}{!hasLabel(call.source_id,data.source_labels)?' · '+tx('Historical / unregistered MCP'):''}</Typography><Button size="small" sx={{p:0,minWidth:0,textTransform:'none',textAlign:'left',justifyContent:'flex-start',overflowWrap:'anywhere'}} onClick={()=>setDetail(call)}>{call.tool_id}</Button>{sourceName(call.tool_id,data.tool_labels)!==call.tool_id&&<Typography variant="caption" display="block">{sourceName(call.tool_id,data.tool_labels)}</Typography>}</TableCell>
-          <TableCell sx={{minWidth:110,overflowWrap:'anywhere'}}>{sourceName(call.profile,data.profile_labels)}{sourceName(call.profile,data.profile_labels)!==call.profile&&<Typography variant="caption" display="block">{call.profile}</Typography>}</TableCell>
+          <TableCell sx={{minWidth:200,maxWidth:300,overflowWrap:'anywhere'}}><Typography variant="caption" display="block" color="text.secondary">{registryLabel(call.source_id,data.source_labels)}{!hasLabel(call.source_id,data.source_labels)?' · '+tx('Historical / unregistered MCP'):''}</Typography><Button size="small" sx={{p:0,minWidth:0,textTransform:'none',textAlign:'left',justifyContent:'flex-start',overflowWrap:'anywhere'}} onClick={()=>setDetail(call)}>{call.tool_id}</Button>{registryLabel(call.tool_id,data.tool_labels)!==call.tool_id&&<Typography variant="caption" display="block">{registryLabel(call.tool_id,data.tool_labels)}</Typography>}</TableCell>
+          <TableCell sx={{minWidth:110,overflowWrap:'anywhere'}}>{registryLabel(call.profile,data.profile_labels)}{registryLabel(call.profile,data.profile_labels)!==call.profile&&<Typography variant="caption" display="block">{call.profile}</Typography>}</TableCell>
           <TableCell align="right" sx={{whiteSpace:'nowrap'}}>{duration(call.duration_ms)}</TableCell><TableCell align="right" sx={{whiteSpace:'nowrap'}}>{bytes(call.response_bytes)}</TableCell>
           <TableCell><Typography variant="body2" color={call.status==='success'?'success.main':call.status==='cancelled'?'warning.main':call.status==='error'?'error.main':'text.secondary'}>{statusLabel(call.status)}</Typography>{call.error_kind&&<Typography variant="caption" color="text.secondary">{errorLabel(call.error_kind)}</Typography>}</TableCell>
         </TableRow>)}</TableBody>
       </Table></TableContainer>
-      {!data.rows.length&&<Typography color="text.secondary" variant="body2">{tx('No matching recorded calls in period.')}</Typography>}
+      {data.total===0&&<Typography color="text.secondary" variant="body2">{tx('No matching recorded calls in period.')}</Typography>}
       <Pagination data={data} onChange={offset=>onSelection({...selection,offset})}/>
     </>}
     <ObservationNote/>

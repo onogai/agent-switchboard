@@ -10,7 +10,7 @@ export const filterWidth = { width: { xs: '100%', sm: 180 }, minWidth: 0, maxWid
 export const filterLayout = { minWidth: 0, '& .MuiInputBase-root': { minWidth: 0 } }
 const options = (values: string[], selected: string) => Array.from(new Set([...values, ...(selected ? [selected] : [])])).sort()
 export const hasLabel = (id: string, labels?: Record<string, string>) => Boolean(labels && Object.prototype.hasOwnProperty.call(labels,id))
-export const sourceName = (id: string, labels?: Record<string, string>) => hasLabel(id,labels) ? labels![id] || id : id
+export const registryLabel = (id: string, labels?: Record<string, string>) => hasLabel(id,labels) ? labels![id] || id : id
 
 export function Filters({ scope, fixed = {}, data, onChange, onReset, children }: {
   scope: Scope; fixed?: FixedScope; data?: ActivityPageResult<unknown>; onChange: (patch: Partial<Scope>) => void;
@@ -25,14 +25,14 @@ export function Filters({ scope, fixed = {}, data, onChange, onReset, children }
         {[[1, 'Last hour'], [24, 'Last 24 hours'], [168, 'Last 7 days'], [720, 'Last 30 days']].map(([value,label]) => <MenuItem key={value} value={value}>{tx(String(label))}</MenuItem>)}
       </TextField>
       <TextField select size="small" sx={filterWidth} label="MCP" value={scope.source_id} disabled={Boolean(fixed.source_id || fixed.tool_id)} onChange={e => onChange({source_id: e.target.value})}>
-        <MenuItem value="">{tx('All MCPs')}</MenuItem>{sources.map(id => <MenuItem key={id} value={id}>{sourceName(id,data?.source_labels)!==id ? `${sourceName(id,data?.source_labels)} · ${id}` : id}</MenuItem>)}
+        <MenuItem value="">{tx('All MCPs')}</MenuItem>{sources.map(id => <MenuItem key={id} value={id}>{registryLabel(id,data?.source_labels)!==id ? `${registryLabel(id,data?.source_labels)} · ${id}` : id}</MenuItem>)}
       </TextField>
       {children}
       <TextField select size="small" sx={filterWidth} label={tx('Tool')} value={scope.tool_id} disabled={Boolean(fixed.tool_id)} onChange={e => onChange({tool_id: e.target.value})}>
         <MenuItem value="">{tx('All tools')}</MenuItem>{tools.filter(id => id === scope.tool_id || !scope.source_id || id.startsWith(scope.source_id + '/')).map(id => <MenuItem key={id} value={id} sx={{overflowWrap:'anywhere',whiteSpace:'normal'}}>{id}</MenuItem>)}
       </TextField>
       <TextField select size="small" sx={filterWidth} label={tx('Profile')} value={scope.profile} onChange={e => onChange({profile:e.target.value})}>
-        <MenuItem value="">{tx('All profiles')}</MenuItem>{profiles.map(id => <MenuItem key={id} value={id}>{sourceName(id,data?.profile_labels)!==id ? `${sourceName(id,data?.profile_labels)} · ${id}` : id}</MenuItem>)}
+        <MenuItem value="">{tx('All profiles')}</MenuItem>{profiles.map(id => <MenuItem key={id} value={id}>{registryLabel(id,data?.profile_labels)!==id ? `${registryLabel(id,data?.profile_labels)} · ${id}` : id}</MenuItem>)}
       </TextField>
       <Button size="small" onClick={onReset}>{tx('Reset filters')}</Button>
     </Stack>
@@ -49,7 +49,10 @@ export function Pagination({ data, onChange }: { data: ActivityPageResult<unknow
   return <>
     <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
       <Button size="small" disabled={!data.offset} onClick={() => onChange(previousOffset(data.offset))}>{tx('Previous')}</Button>
-      <Typography variant="caption">{data.rows.length ? number(data.offset+1) : '0'}–{number(data.offset+data.rows.length)} / {number(data.total)}</Typography>
+      <Stack spacing={0.25} alignItems="center">
+        <Typography variant="caption" textAlign="center">{data.rows.length ? `${number(data.offset+1)}–${number(data.offset+data.rows.length)} / ${number(data.total)}` : data.total > 0 ? tx('No rows on this page · {total} total',{total:number(data.total)}) : `0 / ${number(data.total)}`}</Typography>
+        {!data.rows.length&&data.offset>0&&<Button size="small" onClick={()=>onChange(0)}>{tx('First page')}</Button>}
+      </Stack>
       <Button size="small" disabled={data.next_offset === null} onClick={() => data.next_offset !== null && onChange(data.next_offset)}>{tx('Next')}</Button>
     </Stack>
     {data.offset_capped && <Typography variant="caption" color="text.secondary">{tx('Page limit reached. Narrow the period or filters.')}</Typography>}

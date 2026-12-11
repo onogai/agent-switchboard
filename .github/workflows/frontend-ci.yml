@@ -1,7 +1,7 @@
 name: Manager frontend CI
 on:
   push:
-    branches: [main, feat/public-release, feat/ui-consistency-audit]
+    branches: [main, feat/public-release, feat/ui-consistency-audit, feat/activity-analytics]
     paths:
       - 'admin_ui/**'
       - 'infrastructure_admin/**'
@@ -45,6 +45,9 @@ jobs:
           npm install --no-save --package-lock=false playwright@1.58.2
           npx playwright install --with-deps chromium
           node scripts/host-ui-smoke.mjs
+      - name: Activity browser smoke (desktop and narrow)
+        working-directory: admin_ui
+        run: node scripts/activity-ui-smoke.mjs
       - name: Checkout pinned Tasks UI
         uses: actions/checkout@v4
         with:
@@ -78,4 +81,11 @@ jobs:
         with:
           name: appearance-fixture-screenshots
           path: admin_ui/appearance-screenshots/
+          if-no-files-found: ignore
+      - name: Upload Activity fixture screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: activity-fixture-screenshots
+          path: admin_ui/activity-screenshots/
           if-no-files-found: ignore

@@ -23,4 +23,3 @@ export const changeScope = (scope: Scope, patch: Partial<Scope>, fixed: FixedSco
 export const nextSort = <T extends { sort: string; direction: Direction; offset: number }>(selection: T, sort: string): T =>
   ({ ...selection, sort, direction: selection.sort === sort && selection.direction === 'desc' ? 'asc' : 'desc', offset: 0 })
 export const previousOffset = (offset: number) => Math.max(0, offset - PAGE_SIZE)
-export const drilldownScope = (scope: Scope, source_id: string, tool_id = ''): Scope => ({ ...scope, source_id, tool_id })
