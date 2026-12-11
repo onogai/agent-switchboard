@@ -190,6 +190,8 @@ try {
         await page.screenshot({path:`activity-screenshots/fixture-${name.toLowerCase()}-${mode}-${width}.png`,fullPage:true,animations:'disabled'})
       }
     }
+    // Geometry is checked at both widths above; run the extra interaction cases at desktop.
+    await page.setViewportSize({width:1280,height:900})
     await tab('Analytics').click();await button('Fixture MCP').waitFor()
     const cancellation=waitRequest('/activity/calls',q=>q.source_id==='fixture'&&q.status==='cancelled')
     await button('1 Cancelled').click();await cancellation
@@ -197,8 +199,16 @@ try {
     const resetRequest=waitRequest('/activity/calls',q=>!q.status&&!q.source_id&&!q.tool_id&&!q.profile&&q.hours==='24')
     await button('Reset filters').click();await resetRequest
     await assertCallRows([tool,'fixture/read','fixture/list','fixture/check'])
-    const periodRequest=waitRequest('/activity/calls',q=>q.hours==='1'&&!q.status)
-    await chooseFilter('Period','Last hour');await periodRequest
+    await button('Refresh').and(page.locator(':enabled')).waitFor()
+    try {
+      await Promise.all([
+        waitRequest('/activity/calls',q=>q.hours==='1'&&!q.status),
+        chooseFilter('Period','Last hour'),
+      ])
+    } catch (error) {
+      console.error('Period selection failed; recent fixture requests:',seen.slice(-5))
+      throw error
+    }
     await page.getByText('No matching recorded calls in period.',{exact:true}).waitFor()
     await assertCallRows([])
     await button('Reset filters').click()
