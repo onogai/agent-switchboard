@@ -1,6 +1,6 @@
 # MCP Host — UX & Usability, revision 1: implementation report
 
-Status: implementation and static self-review complete; all unit/build/browser checks passed; final third-party isolation assertion being revalidated.
+Status: implementation and static self-review complete; all targeted CI checks passed. Manual production acceptance remains pending.
 
 ## Scope
 - Manager: compact installed rows, effective status and contextual lifecycle/deployment actions, separate Activity, explicit immutable review and recovery of pending requests, dedicated uninstall flow with retained-state warning.
@@ -36,3 +36,7 @@ Status: implementation and static self-review complete; all unit/build/browser c
 - Frontend, including browser smoke on desktop and narrow viewport, passed on Ubuntu 24.04: [run 48681132859](https://github.com/onogai/agent-switchboard/actions/runs/48681132859).
 - Host unit and Docker image smoke passed: [run 48680778518](https://github.com/onogai/agent-switchboard-mcp-host/actions/runs/48680778518).
 - Live third-party run installed and discovered both YouTube2 and Finance2, verified CLI/Manager listing parity, executed real representative tool calls, completed stop/start/restart and uninstalled both while preserving identity. The final ordinary YouTube assertion compared a masked Manager API URL against the raw fixture URL. Registry._public_source deliberately redacts HTTP paths. The test is corrected to assert the masked API representation and independently compare exact fixture URL, enabled state, revision, kind and auth type before/after. No product code change. The targeted suite is triggered on this trusted feature branch only for relevant paths; no full infrastructure regression.
+
+## Final CI evidence
+- [Third-party repeat 48681896765](https://github.com/onogai/agent-switchboard/actions/runs/48681896765): success on `7d881836`. Exact pinned planner and bundled recipe parity verified. Real YouTube and Finance install, discovery, tool calls, lifecycle and stopped uninstall passed. The ordinary YouTube source retained its exact endpoint, enabled state and revision; disposable Docker cleanup passed.
+- Final change after successful frontend/Core checks was limited to the integration test, its targeted workflow and documentation. No full infrastructure regression was run. Separate independent code review was not performed; user approved merge after CI. Manual CLI/UI production acceptance remains pending.
