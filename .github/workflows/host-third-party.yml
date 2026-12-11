@@ -5,17 +5,6 @@ on:
     paths:
       - '.github/workflows/host-third-party.yml'
       - 'installer/host_contract.py'
-  pull_request:
-    paths:
-      - 'gateway/host_recipe_plan.py'
-      - 'gateway/host_recipe_plan.source.json'
-      - 'gateway/host_management.py'
-      - 'gateway/host_operations.py'
-      - 'installer/host_contract.py'
-      - 'admin_ui/src/hostBundledRecipes.json'
-      - 'infrastructure_admin/host_api.py'
-      - 'tests/integration/host_deployment.py'
-      - '.github/workflows/host-third-party.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,9 +17,8 @@ jobs:
     if: >-
       github.event.repository.private &&
       (github.ref == 'refs/heads/feat/mcp-host-integration' ||
-       (github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        startsWith(github.head_ref, 'feat/mcp-host-')))
+       (github.event_name == 'workflow_dispatch' &&
+        startsWith(github.ref, 'refs/heads/feat/mcp-host-')))
     runs-on: [self-hosted, linux, switchboard-postgres-isolated]
     timeout-minutes: 90
     env:

@@ -21,7 +21,8 @@ jobs:
   checks:
     timeout-minutes: 15
     # No Docker, private credentials, or home runner needed.
-    runs-on: ubuntu-latest
+    # Pin a Playwright-supported runner rather than following ubuntu-latest OS rollouts.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
