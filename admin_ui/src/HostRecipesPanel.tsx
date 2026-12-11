@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material'
 import { ExpandMoreRounded } from '@mui/icons-material'
 import { adminApi, type HostRecipe } from './adminApi'
-import { HostIdentity } from './HostPresentation'
+import { HostIdentity, hostListSx, hostRowSx, hostHeaderSx } from './HostPresentation'
 import { recipeText, validHostId } from './hostViewModel'
 import bundled from './hostBundledRecipes.json'
 
@@ -74,20 +74,20 @@ export function HostRecipesPanel({ recipes, onInstall, installEnabled }: { recip
       if (current) { setParseError(''); save.mutate(current) }
     } catch (error) { setParseError(String(error)) }
   }
-  return <Stack spacing={2}>
+  return <Stack spacing={1.5} sx={{minWidth:0}}>
     <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
       <Typography variant="h6" sx={{ flex: 1 }}>Recipe catalog</Typography>
-      <Button disabled={busy} onClick={() => { clearAdvanced(); open(); setEditor({ id: '', raw: json(example), mode: 'json' }) }}>Import JSON</Button>
-      <Button variant="outlined" disabled={busy} onClick={() => { clearAdvanced(); open() }}>New recipe</Button>
+      <Button size="small" disabled={busy} onClick={() => { clearAdvanced(); open(); setEditor({ id: '', raw: json(example), mode: 'json' }) }}>Import JSON</Button>
+      <Button size="small" variant="outlined" disabled={busy} onClick={() => { clearAdvanced(); open() }}>New recipe</Button>
     </Stack>
     {feedback && <Alert severity="success" onClose={() => setFeedback('')}>{feedback}</Alert>}
     {add.error && <Alert severity="error" onClose={() => add.reset()}>{add.error.message}</Alert>}
-    <Paper variant="outlined">
-      {Object.entries(recipes).map(([id, recipe], index) => <Box key={id} data-testid={'host-recipe-' + id} sx={{ p: 1.5, borderTop: index ? 1 : 0, borderColor: 'divider' }}>
+    <Paper variant="outlined" sx={hostListSx}>
+      {Object.entries(recipes).map(([id, recipe]) => <Box key={id} data-testid={'host-recipe-' + id} sx={hostRowSx}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <HostIdentity id={id} recipe={recipe} description />
-            <Typography variant="caption" color="text.secondary" sx={{ ml: 6, overflowWrap: 'anywhere', display: 'block' }}>{recipeText(recipe, 'repository')}</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ ml: 4, overflowWrap: 'anywhere', display: 'block' }}>{recipeText(recipe, 'repository')}</Typography>
           </Box>
           <Stack direction="row" spacing={.5} useFlexGap flexWrap="wrap">
             <Button size="small" variant="contained" disabled={!installEnabled || busy} onClick={() => onInstall(id)}>Install</Button>
@@ -99,14 +99,16 @@ export function HostRecipesPanel({ recipes, onInstall, installEnabled }: { recip
       {!Object.keys(recipes).length && <Box sx={{ p: 2 }}><Typography color="text.secondary">No saved recipes. Import a tested recipe below or add your own.</Typography></Box>}
     </Paper>
     {Object.keys(bundled).some(id => !Object.hasOwn(recipes, id)) && <Stack spacing={1}>
-      <Typography variant="subtitle1" fontWeight={600}>Tested recipes</Typography>
+      <Paper variant="outlined" sx={hostListSx}>
+      <Box sx={hostHeaderSx}><Typography variant="caption" fontWeight={600}>Tested recipes</Typography></Box>
       {Object.entries(bundled).filter(([id]) => !Object.hasOwn(recipes, id)).map(([id, recipe]) =>
-        <Paper variant="outlined" key={id} data-testid={'host-bundled-' + id} sx={{ p: 1.5 }}>
+        <Box key={id} data-testid={'host-bundled-' + id} sx={hostRowSx}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
             <Box sx={{ flex: 1, minWidth: 0 }}><HostIdentity id={id} recipe={recipe} description /></Box>
             <Button size="small" disabled={busy} onClick={() => add.mutate(id as keyof typeof bundled)}>{add.isPending && add.variables === id ? 'Importing…' : 'Import recipe'}</Button>
           </Stack>
-        </Paper>)}
+        </Box>)}
+      </Paper>
       <Typography variant="caption" color="text.secondary">Import saves a pinned recipe without installing or replacing an existing recipe.</Typography>
     </Stack>}
     <Dialog open={!!editor} onClose={() => !save.isPending && setEditor(null)} fullWidth maxWidth="sm">

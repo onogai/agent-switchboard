@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Tab, Tabs, Typography } from '@mui/material'
 import { useNavigate, useSearchParams } from 'react-router'
 import { tx } from './i18n'
-import { managerPageSx } from './adminLayout'
+import { managerPageSx, managerTabsSx } from './adminLayout'
 import { Analytics } from './activity/Analytics'
 import { Executions } from './activity/Executions'
 import { Calls } from './activity/Calls'
@@ -34,7 +34,7 @@ export function ActivityPage() {
   return <Stack spacing={1.5} sx={managerPageSx}>
     <Stack direction={{xs:'column',sm:'row'}} alignItems={{xs:'stretch',sm:'center'}} gap={{xs:0.5,sm:2}} sx={{minWidth:0}}>
       <Typography variant="h5" fontWeight={750}>{tx('Activity')}</Typography>
-      <Tabs sx={{minHeight:36,minWidth:0,'& .MuiTab-root':{minHeight:36,minWidth:0,px:1.5,py:0.75,textTransform:'none'}}} value={view} variant="scrollable" scrollButtons="auto" aria-label={tx('Activity views')} onChange={(_,value:View)=>{setHistory([]);setState(s=>({...s,view:value,executions:{...s.executions,correlation_id:'',detailOffset:0}}))}}>
+      <Tabs sx={managerTabsSx} value={view} variant="scrollable" scrollButtons="auto" aria-label={tx('Activity views')} onChange={(_,value:View)=>{setHistory([]);setState(s=>({...s,view:value,executions:{...s.executions,correlation_id:'',detailOffset:0}}))}}>
       <Tab value="analytics" label={tx('Analytics')}/><Tab value="executions" label={tx('Executions')}/><Tab value="calls" label={tx('Calls')}/>
       </Tabs>
     </Stack>

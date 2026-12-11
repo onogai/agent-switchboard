@@ -5,7 +5,8 @@ import { AddRounded, ExpandMoreRounded } from '@mui/icons-material'
 import { adminApi, type HostInstallation, type HostOperation, type HostRecipe } from './adminApi'
 import { HostRecipesPanel } from './HostRecipesPanel'
 import { HostInstalledPanel } from './HostInstalledPanel'
-import { HostIdentity, HostRawDetails } from './HostPresentation'
+import { HostIdentity, HostRawDetails, hostListSx, hostRowSx, hostHeaderSx } from './HostPresentation'
+import { managerPageSx, managerTabsSx } from './adminLayout'
 import { hostActionLabel, hostOperationLabel, hostPhaseLabel, hostRequestLabel } from './hostLabels'
 import { isOpenOperation, pendingOperation, recipeName, recipeText, runtimeAccepting, validHostId, visibleInstallation } from './hostViewModel'
 import { tx } from './i18n'
@@ -17,13 +18,13 @@ const operationError = (error: Error) => error.message.includes('Host identity c
   : error.message
 
 function OperationRow({ op, onReview }: { op: HostOperation; onReview: (op: HostOperation) => void }) {
-  return <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
+  return <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={hostRowSx}>
     <Box sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-      <Typography fontWeight={500}>{hostActionLabel(op.action)} · {op.target}</Typography>
+      <Typography variant="body2" fontWeight={600}>{hostActionLabel(op.action)} · {op.target}</Typography>
       <Typography variant="caption" color={op.status === 'failed' ? 'error.main' : 'text.secondary'}>{op.outcome || hostPhaseLabel(op.phase)}</Typography>
     </Box>
     <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
-      <Chip size="small" color={op.status === 'failed' ? 'error' : op.status === 'pending' || op.status === 'deferred' ? 'warning' : 'default'} label={hostOperationLabel(op)} />
+      <Chip size="small" variant="outlined" color={op.status === 'failed' ? 'error' : op.status === 'pending' || op.status === 'deferred' ? 'warning' : 'default'} label={hostOperationLabel(op)} />
       {op.current_deployment_gate === 'closed' && op.action !== 'uninstall' && <Chip size="small" label="Deployment gated" variant="outlined" />}
       <Button size="small" onClick={() => onReview(op)}>{op.status === 'pending' ? 'Review' : 'Details'}</Button>
     </Stack>
@@ -79,44 +80,45 @@ export function HostPage({ pinRequired }: { pinRequired: boolean }) {
   const loading = installed.isLoading || operations.isLoading || recipes.isLoading || runtime.isLoading
   const reviewRecipe = shown?.action === 'uninstall' ? shown.snapshot.plan?.installed_recipe as HostRecipe | undefined : shown?.snapshot.recipe
   const hasCatalog = Object.keys(catalog).length > 0
-  return <Stack spacing={2}>
-    <Stack direction="row" alignItems="center" spacing={1} useFlexGap flexWrap="wrap">
-      <Typography variant="h5" sx={{ flex: 1 }}>MCP Host</Typography>
-      <Button variant="contained" startIcon={<AddRounded />} disabled={!canInstall || loading} onClick={() => openInstall()}>Install MCP</Button>
-    </Stack>
-    <Tabs value={tab} onChange={(_, value) => { setTab(value); setActivityTarget(null) }} variant="scrollable" scrollButtons="auto">
+  return <Stack spacing={1.5} sx={managerPageSx}>
+    <Stack direction={{xs:'column',sm:'row'}} alignItems={{xs:'stretch',sm:'center'}} gap={{xs:0.5,sm:2}} sx={{minWidth:0}}>
+      <Typography variant="h5" fontWeight={750}>MCP Host</Typography>
+      <Tabs sx={managerTabsSx} value={tab} onChange={(_, value) => { setTab(value); setActivityTarget(null) }} variant="scrollable" scrollButtons="auto">
       <Tab label="Installed" value="installed" />
       <Tab label="Recipes" value="recipes" />
       <Tab label={openOperations.length ? tx('Activity') + ' (' + openOperations.length + ')' : tx('Activity')} value="activity" />
-    </Tabs>
+      </Tabs>
+      <Box sx={{flex:1}}/>
+      <Button size="small" variant="contained" startIcon={<AddRounded />} disabled={!canInstall || loading} onClick={() => openInstall()} sx={{alignSelf:{xs:'flex-start',sm:'center'}}}>Install MCP</Button>
+    </Stack>
     {loading && <LinearProgress />}
     {error && <Alert severity="error">{error.message}</Alert>}
     {!pinRequired && <Alert severity="warning">Enable Manager PIN to approve or reject installation requests remotely. The local CLI remains available.</Alert>}
     {!canInstall && !loading && <Typography variant="body2" color="text.secondary">Enable the Host runtime before installing or updating MCPs.</Typography>}
-    {tab !== 'activity' && openOperations.length > 0 && <Paper variant="outlined" sx={{ p: 1.5 }}>
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <Typography fontWeight={600} sx={{ flex: 1 }}>Outstanding requests</Typography><Button size="small" onClick={() => viewActivity()}>Activity</Button>
+    {tab !== 'activity' && openOperations.length > 0 && <Paper variant="outlined" sx={hostListSx}>
+      <Stack direction="row" alignItems="center" spacing={1} sx={hostHeaderSx}>
+        <Typography variant="caption" fontWeight={600} sx={{ flex: 1 }}>Outstanding requests</Typography><Button size="small" onClick={() => viewActivity()}>Activity</Button>
       </Stack>
       {openOperations.map(op => <OperationRow key={op.id} op={op} onReview={openReview} />)}
     </Paper>}
     {tab === 'installed' && !installed.isLoading && <HostInstalledPanel rows={installed.data?.installations || []} operations={journal} runtime={runtime.error || installed.error || operations.error ? undefined : runtime.data} onOperation={openRow} onReview={openReview} onActivity={viewActivity} />}
     {tab === 'recipes' && !recipes.isLoading && <HostRecipesPanel recipes={catalog} onInstall={openInstall} installEnabled={canInstall} />}
-    {tab === 'activity' && <Stack spacing={2}>
+    {tab === 'activity' && <Stack spacing={1.5}>
       {activityTarget && <Chip label={activityTarget} onDelete={() => setActivityTarget(null)} />}
-      <Paper variant="outlined" sx={{ p: 1.5 }}>
-        <Typography variant="h6">Operation requests</Typography>
+      <Paper variant="outlined" sx={hostListSx}>
+        <Box sx={hostHeaderSx}><Typography variant="caption" fontWeight={600}>Operation requests</Typography></Box>
         {journal.filter(op => !activityTarget || op.target === activityTarget).map(op => <OperationRow key={op.id} op={op} onReview={openReview} />)}
-        {!journal.some(op => !activityTarget || op.target === activityTarget) && <Typography color="text.secondary">No operation requests.</Typography>}
+        {!journal.some(op => !activityTarget || op.target === activityTarget) && <Typography color="text.secondary" sx={{p:1.5}}>No operation requests.</Typography>}
       </Paper>
-      <Paper variant="outlined" sx={{ p: 1.5 }}>
-        <Typography variant="h6">Lifecycle requests</Typography>
+      <Paper variant="outlined" sx={hostListSx}>
+        <Box sx={hostHeaderSx}><Typography variant="caption" fontWeight={600}>Lifecycle requests</Typography></Box>
         {runtime.data?.requests.filter(r => !activityTarget || r.target === activityTarget).map(r =>
-          <Stack key={r.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
+          <Stack key={r.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={hostRowSx}>
             <Box sx={{ flex: 1, overflowWrap: 'anywhere' }}><Typography>{hostActionLabel(r.action)}{r.target ? ' · ' + r.target : ''}</Typography>
               <Typography variant="caption" color={r.status === 'failed' ? 'error.main' : 'text.secondary'}>{r.outcome}</Typography></Box>
-            <Chip size="small" label={hostRequestLabel(r.status)} color={r.status === 'failed' ? 'error' : 'default'} />
+            <Chip size="small" variant="outlined" label={hostRequestLabel(r.status)} color={r.status === 'failed' ? 'error' : 'default'} />
           </Stack>)}
-        {!runtime.data?.requests.some(r => !activityTarget || r.target === activityTarget) && <Typography color="text.secondary">No lifecycle requests.</Typography>}
+        {!runtime.data?.requests.some(r => !activityTarget || r.target === activityTarget) && <Typography color="text.secondary" sx={{p:1.5}}>No lifecycle requests.</Typography>}
       </Paper>
     </Stack>}
     <Dialog open={draft !== null} onClose={() => !prepare.isPending && setDraft(null)} fullWidth maxWidth="sm">

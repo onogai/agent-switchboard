@@ -136,10 +136,20 @@ try {
   await button('Close', dialog()).click()
   await page.getByRole('tab', { name: 'Installed', exact: true }).click()
   await page.getByText('Ready', { exact: true }).first().waitFor()
-  for (const width of [390, 1280]) {
+  for (const width of [390, 1280, 1920]) {
     await page.setViewportSize({ width, height: 844 })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Page overflows at ' + width)
+    const row=page.getByTestId('host-installed-youtube2')
+    const bounds=await row.boundingBox()
+    assert.ok(bounds && bounds.x>=0 && bounds.x+bounds.width<=width+1)
+    if(width===1920) {
+      assert.ok(bounds.width<=1441 && Math.abs(bounds.x-(width-bounds.x-bounds.width))<=2,'Host must share centered Gateway width')
+      assert.ok(bounds.height<=64,'Installed row must remain compact')
+    }
+    const header=page.getByText('Installed MCPs',{exact:true})
+    if(width>=1280)await header.waitFor()
   }
+  await page.setViewportSize({width:1280,height:844})
   const more = () => page.getByRole('button', { name: 'More actions: youtube2', exact: true })
   await more().click()
   await page.getByRole('menuitem', { name: 'Update', exact: true }).click()

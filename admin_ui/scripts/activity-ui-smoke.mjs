@@ -195,7 +195,7 @@ try {
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${name} ${mode} overflows at ${width}`)
         const period=page.getByRole('combobox',{name:'Period'});const box=await period.boundingBox();assert.ok(box&&box.x>=0&&box.x+box.width<=width+1)
         if(name==='Analytics'){
-          await table.locator('tbody tr').first().getByTestId('CableRoundedIcon').waitFor()
+          await table.locator('tbody tr').filter({has:button('Fixture MCP')}).locator('td').first().locator('svg').first().waitFor()
           if(width>=1280){
             const grouping=await page.getByRole('combobox',{name:'Group by'}).boundingBox()
             const refresh=await button('Refresh').boundingBox()

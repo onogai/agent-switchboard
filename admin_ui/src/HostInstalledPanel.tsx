@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Paper, Stack, Typography } from '@mui/material'
 import { MoreHorizRounded } from '@mui/icons-material'
 import { adminApi, type HostInstallation, type HostLifecycleAction, type HostOperation, type HostRuntimeStatus } from './adminApi'
-import { HostIdentity, HostRawDetails } from './HostPresentation'
+import { HostIdentity, HostRawDetails, hostListSx, hostRowSx, hostHeaderSx } from './HostPresentation'
 import { hostActionLabel, hostRequestLabel, hostRuntimeLabel } from './hostLabels'
 import { confirmedStopped, installationActions, installationStatus, pendingLifecycle, pendingOperation, visibleInstallation } from './hostViewModel'
 import { tx } from './i18n'
@@ -53,35 +53,38 @@ export function HostInstalledPanel({ rows, operations, runtime, onOperation, onR
     if (submitted && (submitted.target || null) === target && !latest) return <Typography variant="caption" color="text.secondary">Request submitted.</Typography>
     return null
   }
-  return <Stack spacing={2}>
-    <Paper variant="outlined" sx={{ p: 1.5 }}>
+  return <Stack spacing={1.5} sx={{minWidth:0}}>
+    <Paper variant="outlined" sx={{ px:1.5, py:0.75 }}>
       <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
-        <Typography fontWeight={600} sx={{ flex: 1 }}>Runtime</Typography>
-        <Chip size="small" label={stopped ? tx('Container stopped') : global ? hostActionLabel(global.action) + ' · ' + hostRequestLabel(global.status) : hostRuntimeLabel(runtime?.observed.phase || 'unavailable')} color={runtime?.observed.phase === 'active' && !global ? 'success' : 'default'} />
-        {runtime && <Button size="small" onClick={() => request(globalAction)} disabled={!!global || mutate.isPending || (unavailable && !stopped && globalAction === 'enable')}>{hostActionLabel(globalAction)}</Button>}
+        <Typography variant="body2" fontWeight={700} sx={{ flex: 1 }}>Runtime</Typography>
+        <Chip size="small" label={stopped ? tx('Container stopped') : global ? hostActionLabel(global.action) + ' · ' + hostRequestLabel(global.status) : hostRuntimeLabel(runtime?.observed.phase || 'unavailable')} color={runtime?.observed.phase === 'active' && !global ? 'success' : 'default'} variant="outlined" />
+        {runtime && <Button size="small" variant="outlined" onClick={() => request(globalAction)} disabled={!!global || mutate.isPending || (unavailable && !stopped && globalAction === 'enable')}>{hostActionLabel(globalAction)}</Button>}
       </Stack>
       {stopped ? <Typography variant="body2" color="text.secondary">Container last confirmed stopped. Use ./switchboard host start.</Typography>
         : unavailable && <Typography variant="body2" color="warning.main">Host unavailable. Check container status with the local host CLI.</Typography>}
       {lifecycleNotice(null)}
     </Paper>
-    <Paper variant="outlined">
-      {visible.map((row, index) => {
+    <Paper variant="outlined" sx={hostListSx}>
+      <Box sx={{...hostHeaderSx,display:{xs:"none",sm:"grid"},gridTemplateColumns:"minmax(0, 1fr) 156px 116px",alignItems:"center",gap:1}}>
+        <Typography variant="caption" fontWeight={600}>{tx("Installed MCPs")}</Typography><Typography variant="caption" fontWeight={600}>{tx("Status")}</Typography><Typography variant="caption" fontWeight={600} textAlign="right">{tx("Actions")}</Typography>
+      </Box>
+      {visible.map(row => {
         const id = row.installation.id
         const status = installationStatus(row, runtime, operations)
         const available = installationActions(row, runtime, operations)
         const op = pendingOperation(operations, id)
         const primary = available.start ? 'start' : available.stop ? 'stop' : null
-        return <Box key={id} data-testid={'host-installed-' + id} sx={{ p: 1.5, borderTop: index ? 1 : 0, borderColor: 'divider' }}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
-            <Box sx={{ flex: 1, minWidth: 0 }}><HostIdentity id={id} recipe={row.recipe} /></Box>
-            <Stack direction="row" spacing={.5} useFlexGap flexWrap="wrap" alignItems="center">
-              <Chip size="small" label={tx(status.label)} color={status.color} />
+        return <Box key={id} data-testid={'host-installed-' + id} sx={hostRowSx}>
+          <Box sx={{display:"grid",gridTemplateColumns:{xs:"minmax(0,1fr) minmax(0,auto)",sm:"minmax(0,1fr) 156px 116px"},alignItems:"center",gap:1,minWidth:0}}>
+            <Box sx={{minWidth:0}}><HostIdentity id={id} recipe={row.recipe} /></Box>
+            <Box sx={{minWidth:0,justifySelf:{xs:"end",sm:"start"}}}><Chip size="small" variant="outlined" label={tx(status.label)} color={status.color} sx={{maxWidth:"100%",height:"auto",minHeight:24,"& .MuiChip-label":{whiteSpace:"normal",py:0.25}}} /></Box>
+            <Stack direction="row" spacing={.5} useFlexGap flexWrap="wrap" alignItems="center" justifyContent="flex-end" sx={{gridColumn:{xs:"1 / -1",sm:"auto"}}}>
               {op?.status === 'pending' ? <Button size="small" onClick={() => onReview(op)}>Review</Button>
                 : primary && <Button size="small" disabled={mutate.isPending} onClick={() => request(primary, id)}>{hostActionLabel(primary)}</Button>}
               <IconButton aria-label={tx('More actions') + ': ' + id} size="small" onClick={event => setMenu({ anchor: event.currentTarget, id })}><MoreHorizRounded /></IconButton>
             </Stack>
-          </Stack>
-          {status.reason && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere', ml: { sm: 6 } }}>{tx(status.reason)}</Typography>}
+          </Box>
+          {status.reason && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere', ml: { sm: 4 } }}>{tx(status.reason)}</Typography>}
           {lifecycleNotice(id)}
           {operations.find(item => item.target === id)?.status === 'failed' && <Typography variant="caption" color="error.main" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{operations.find(item => item.target === id)?.outcome || tx('Operation failed')}</Typography>}
         </Box>
