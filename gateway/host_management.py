@@ -33,8 +33,8 @@ def render_uninstall_plan(registry, store, target):
             "version": state["committed_version"],
             "endpoint": hd.owned_source_config(registry._connect, target)["url"],
             "installed_recipe": installed["recipe"],
-            "preserve": ["persistent data", "source identity", "contracts", "grants",
-                         "activation intent"]}
+            "remove": ["installation", "Gateway registration", "tools", "grants", "port reservation"],
+            "preserve": ["persistent data", "saved recipe", "operation history"]}
 
 
 class HostManagement:
@@ -106,7 +106,7 @@ class HostManagement:
         result = []
         for record in self.store.list_installations():
             state = deployments.get(record["id"])
-            if not record["installed"] and not record["deferred_operation"] and (state is None or state["committed_operation"] is None):
+            if state is None or not (state["committed_version"] or record["deferred_operation"]):
                 continue
             source = hd.owned_source_config(self.registry._connect, record["id"]) if state else {}
             snapshot = None

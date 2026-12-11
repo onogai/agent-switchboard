@@ -4,7 +4,7 @@ One Switchboard project per Docker daemon (same ownership policy as Core).
 The image tag is an exact reviewed source revision, never latest.
 """
 HOST_SERVICE = "mcp_host"
-HOST_REVISION = "7e709adeac58e8c248ffdc805a05ec0b53bb7856"
+HOST_REVISION = "6dfba02d2d7843dab7aeac7443ba7c9f736dce1f"
 HOST_IMAGE = "switchboard-mcp-host:" + HOST_REVISION
 HOST_REPOSITORY = "https://github.com/onogai/agent-switchboard-mcp-host.git"
 NETWORK = "switchboard-mcp-host"

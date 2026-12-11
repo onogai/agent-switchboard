@@ -79,8 +79,9 @@ try {
   const complete = op => {
     op.status = 'succeeded'; op.phase = 'finished'; op.outcome = 'Fixture operation completed'; op.deployment_committed = true
     if (op.action === 'uninstall') {
-      const row = installations.find(item => item.installation.id === op.target)
-      row.installation.installed = 0; row.deployment.committed_version = null; row.source_enabled = false
+      installations.splice(installations.findIndex(item => item.installation.id === op.target), 1)
+      const process = processes.findIndex(item => item.id === op.target)
+      if (process >= 0) processes.splice(process, 1)
       return
     }
     const recipe = op.snapshot.recipe

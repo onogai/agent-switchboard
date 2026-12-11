@@ -195,21 +195,28 @@ class HostDeploymentTests(unittest.TestCase):
         self.assertIsNotNone(self.r.public_tool("example_status", "interactive"))
         self.assertFalse(self.commit(candidate))
 
-    def test_removal_preserves_intent_and_allows_reinstall(self):
+    def test_uninstall_deletes_registry_atomically(self):
         self.initial()
+        stale = self.source()
         removal = self.begin("b")
-        hd.commit_uninstall(self.r._connect, "example", removal)
-        self.assertFalse(self.source()["enabled"])
-        self.assertTrue(hd.get_deployment(self.r._connect, "example")["gate_closed"])
-        self.assertIsNone(self.r.public_tool("example_status", "interactive"))
-        self.r.set_source("example", enabled=False)
+        with patch.object(self.r, "_delete_source_record", side_effect=RuntimeError("crash before commit")):
+            with self.assertRaises(RuntimeError):
+                self.r.commit_host_uninstall("example", removal)
+        self.assertFalse(self.r.host_uninstall_committed("example", removal["operation_id"]))
+        self.assertEqual(hd.get_deployment(self.r._connect, "example")["candidate_version"], removal["version"])
+        result = self.r.commit_host_uninstall("example", removal)
+        self.assertEqual(result["tools_removed"], 1)
+        self.assertEqual(result["grants_removed"], 1)
+        self.assertTrue(self.r.host_uninstall_committed("example", removal["operation_id"]))
+        self.assertFalse(hd.list_deployments(self.r._connect))
+        self.assertFalse(any(s["id"] == "example" for s in self.r.sources()))
         self.assertEqual(self.reserve()["port"], 8100)
         candidate = self.begin("c")
         self.assertTrue(self.commit(candidate))
         hd.open_committed_gate(self.r._connect, "example", candidate)
-        self.assertFalse(self.source()["enabled"])
-        self.r.set_source("example", enabled=True)
-        self.assertIsNotNone(self.r.public_tool("example_status", "interactive"))
+        self.assertGreater(self.source()["revision"], stale["revision"])
+        self.assertFalse(self.r._store_discovery(stale, [descriptor()]))
+        self.assertIsNone(self.r.public_tool("example_status", "interactive"))
 
     def test_operator_disabled_discovery(self):
         self.initial()

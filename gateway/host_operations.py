@@ -313,6 +313,8 @@ class OperationStore:
                 raise OperationError("A staged operation is awaiting activation")
             if bool(installation["installed"]) != (action != "install"):
                 raise OperationError("Operation does not match installation state")
+            if action == "install":
+                db.execute("UPDATE installations SET enabled=1 WHERE id=?", (target,))
             recipe = None
             if action != "uninstall":
                 row = db.execute("SELECT recipe FROM recipes WHERE id=?", (_id(recipe_id),)).fetchone()
@@ -460,8 +462,9 @@ class OperationStore:
             if row["status"] != "running" or not self._request_is_current(db, row):
                 raise OperationError("Operation is stale or not running")
             if committed:
-                db.execute("UPDATE installations SET revision=revision+1,installed=? WHERE id=?",
-                           (row["action"] != "uninstall", row["target"]))
+                db.execute("UPDATE installations SET revision=revision+1,installed=?,"
+                           "enabled=CASE WHEN ?='uninstall' THEN 1 ELSE enabled END WHERE id=?",
+                           (row["action"] != "uninstall", row["action"], row["target"]))
             db.execute("UPDATE operations SET status=?,phase='finished',outcome=? WHERE id=?",
                        (status, outcome, operation_id))
             return self._serialize_operation(self._operation_row(db, operation_id))

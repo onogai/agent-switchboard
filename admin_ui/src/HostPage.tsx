@@ -12,7 +12,7 @@ import { isOpenOperation, pendingOperation, recipeName, recipeText, runtimeAccep
 import { tx } from './i18n'
 
 type Draft = { action: 'install' | 'update' | 'uninstall'; target: string; recipeId: string; installed?: HostInstallation }
-const retainText = 'Uninstall removes the running application but retains persistent data, Registry identity, contracts and grants. It is not a full data deletion.'
+const retainText = 'Uninstall removes the MCP installation, Gateway registration, tools and grants. It retains persistent data and the saved recipe.'
 const operationError = (error: Error) => error.message.includes('Host identity conflicts with an existing source')
   ? tx('This installation ID belongs to an existing MCP or add-on. Choose a different installation ID; the existing source will not change.')
   : error.message

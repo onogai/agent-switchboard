@@ -589,11 +589,12 @@ class Registry:
                     raise RegistryError("New upstream needs a URL")
                 if source_id in {"local", "switchboard"}:
                     raise RegistryError("Reserved built-in upstream ID")
-                db.execute("INSERT INTO sources(id,kind,url,enabled,auth_type,auth_secret,label,http_get_tools) "
-                           "VALUES(?,?,?,?,?,?,?,?)",
+                db.execute("INSERT INTO sources(id,kind,url,enabled,auth_type,auth_secret,label,http_get_tools,revision) "
+                           "VALUES(?,?,?,?,?,?,?,?,?)",
                            (source_id, effective_kind, url, int(enabled is not False), mode, ciphertext,
                             label.strip() if label is not None else None,
-                            _json(declaration) if declaration is not None else None))
+                            _json(declaration) if declaration is not None else None,
+                            host_deployments.next_source_revision(db, source_id)))
             else:
                 if label is not None and label.strip() != (row["label"] or row["id"]):
                     db.execute("UPDATE sources SET label=? WHERE id=?",
@@ -687,30 +688,50 @@ class Registry:
                 raise RegistryError("Built-in upstreams cannot be deleted")
             if row["revision"] != expected_revision:
                 raise RegistryConflict("Upstream changed; refresh before deleting")
-            before = self._public_source(row)
-            tool_count = db.execute(
-                "SELECT COUNT(*) FROM tools WHERE source_id=?", (source_id,)
-            ).fetchone()[0]
-            grant_count = db.execute(
-                "SELECT COUNT(*) FROM grants WHERE tool_id IN "
-                "(SELECT id FROM tools WHERE source_id=?)", (source_id,)
-            ).fetchone()[0]
-            # Explicit grant deletion also supports migrated legacy databases
-            # where the grants table predates ON DELETE CASCADE.
-            db.execute("DELETE FROM grants WHERE tool_id IN "
-                       "(SELECT id FROM tools WHERE source_id=?)", (source_id,))
-            db.execute("DELETE FROM tools WHERE source_id=? AND parent_id IS NOT NULL",
-                       (source_id,))
-            db.execute("DELETE FROM tools WHERE source_id=?", (source_id,))
-            if hosted is not None:
-                db.execute("DELETE FROM host_deployments WHERE source_id=?", (source_id,))
-            db.execute("DELETE FROM sources WHERE id=?", (source_id,))
-            audit(db, actor, "source_delete", source_id, before,
-                        {"deleted": True, "tools_removed": tool_count,
-                         "grants_removed": grant_count})
-            # Removing a registration does not require probing every other MCP.
+            return self._delete_source_record(db, row, actor)
+
+    def _delete_source_record(self, db, row, actor):
+        """One Registry transaction for both ordinary removal and Host uninstall."""
+        source_id = row["id"]
+        before = self._public_source(row)
+        tool_count = db.execute(
+            "SELECT COUNT(*) FROM tools WHERE source_id=?", (source_id,)
+        ).fetchone()[0]
+        grant_count = db.execute(
+            "SELECT COUNT(*) FROM grants WHERE tool_id IN "
+            "(SELECT id FROM tools WHERE source_id=?)", (source_id,)
+        ).fetchone()[0]
+        # Explicit grant deletion also supports migrated legacy databases
+        # where the grants table predates ON DELETE CASCADE.
+        db.execute("DELETE FROM grants WHERE tool_id IN "
+                   "(SELECT id FROM tools WHERE source_id=?)", (source_id,))
+        db.execute("DELETE FROM tools WHERE source_id=? AND parent_id IS NOT NULL",
+                   (source_id,))
+        db.execute("DELETE FROM tools WHERE source_id=?", (source_id,))
+        db.execute("DELETE FROM host_deployments WHERE source_id=?", (source_id,))
+        db.execute("DELETE FROM sources WHERE id=?", (source_id,))
+        audit(db, actor, "source_delete", source_id, before,
+                    {"deleted": True, "tools_removed": tool_count,
+                     "grants_removed": grant_count})
         return {"id": source_id, "deleted": True, "tools_removed": tool_count,
                 "grants_removed": grant_count}
+
+    def commit_host_uninstall(self, source_id, deployment):
+        """Delete a verified retired Host source and record the commit atomically."""
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            hosted = host_deployments.find_owned_source(db, source_id)
+            if not host_deployments.matches_pending_candidate(hosted, deployment):
+                raise RegistryConflict("Stale Host removal")
+            row = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
+            return self._delete_source_record(db, row, "host-uninstall:" + deployment["operation_id"])
+
+    def host_uninstall_committed(self, source_id, operation_id):
+        """The deletion audit survives removal of the deployment itself."""
+        with closing(self._connect()) as db:
+            return db.execute("SELECT 1 FROM audit WHERE action='source_delete' AND target=? AND actor=?",
+                              (source_id, "host-uninstall:" + operation_id)).fetchone() is not None
+
 
     def rebind_source(self, source_id: str, old_url: str, new_url: str,
                       candidate_tools: list[str], *, actor="cli"):

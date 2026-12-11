@@ -28,14 +28,16 @@ the recipe editor. Logs and plans are rendered as text, not third-party HTML.
 Choose an action and target, review the exact immutable plan, warnings and
 pinned commit, then approve or reject it. Technical details and the digest
 are expandable. Closing an undecided review leaves a pending request visible
-in Activity; it does not execute. Uninstall retains persistent data, Registry
-identity, contracts, grants and activation intent. PIN-off remote decisions are refused. CSRF is
+in Activity; it does not execute. Uninstall removes the installation, Gateway
+registration, tools, grants and reserved port. Persistent data, saved recipes and
+operation history remain; a later install starts with fresh contracts and permissions.
+PIN-off remote decisions are refused. CSRF is
 required for mutations. Decisions are bound to the exact digest and current
 PIN version; a short admin database transaction serializes the decision
 with PIN changes. A request reserves its stable identity and exact endpoint
 before review; an unused/rejected reservation stays gated and inert.
 
-To permanently remove a retired or abandoned registration, use **Remove MCP**
+To clean up a retired registration from an older release or an abandoned reservation, use **Remove MCP**
 in Gateway Upstreams. This removes its tools, grants and Host port reservation,
 but preserves the recipe, persistent data and operation history. A committed
 installation, unresolved cutover, or unfinished Host operation still blocks
@@ -88,8 +90,7 @@ Other lifecycle actions serialize with deployment cutover. A queued
 individual stop is handled after in-progress preparation and before cutover.
 Stop/disable close relevant Registry gates first; reactivation verifies
 authoritative versions and catalog before admitting calls. Explicit start
-resumes an approved deferred candidate, including a retained, individually
-disabled reinstall that has not committed yet. An empty identity reservation
+resumes an approved deferred candidate. An empty identity reservation
 is not an activatable MCP. Interrupted dependency work is not
 replayed. An interrupted restart is reconciled without repeating the restart.
 

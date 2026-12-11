@@ -85,6 +85,9 @@ class Backend:
             self.update_process(self.rows[target])
         elif path == "/discard":
             self.versions.pop((target, body["version"]), None)
+            row = self.rows.get(target)
+            if row and row["version"] == body["version"] and not row["installed"]:
+                del self.rows[target]
         else:
             raise AssertionError(path)
         return {}
@@ -135,47 +138,20 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
     def granted(self):
         return self.r.public_tool("example_status", "interactive") is not None
 
-    async def test_stopped_reinstall_deferred_can_be_started(self):
-        old = await self.initial()
-        port = self.state()["port"]
-        self.store.queue_lifecycle("stop", "example")
-        await self.w.process_next_lifecycle()
-        remove = self.approved("uninstall")
-        await self.w.execute(remove)
-        candidate = self.approved("install")
-        await self.w.execute(candidate)
-        self.assertEqual("deferred", self.store.get_operation(candidate["id"])["status"])
-        record = self.store.lifecycle_target("example")
-        self.assertFalse(record["installed"])
-        self.assertFalse(record["enabled"])
-        self.assertEqual(candidate["id"], record["deferred_operation"])
-        self.assertFalse(self.granted())
-        with self.assertRaisesRegex(RegistryError, "unfinished"):
-            self.remove_registration()
-        self.store.queue_lifecycle("start", "example")
-        await self.w.process_next_lifecycle()
-        self.assertEqual("succeeded", self.store.lifecycle_requests()[0]["status"])
-        self.assertEqual("succeeded", self.store.get_operation(candidate["id"])["status"])
-        self.assertEqual(port, self.state()["port"])
-        self.assertTrue(self.granted())
-
-    async def test_deferred_reinstall_offline_start_then_runtime_enable(self):
+    async def test_reinstall_after_stop_and_uninstall_starts_fresh(self):
         await self.initial()
         self.store.queue_lifecycle("stop", "example")
         await self.w.process_next_lifecycle()
+        self.r.set_source("example", enabled=False)
         await self.w.execute(self.approved("uninstall"))
+        self.assert_registration_removed()
         candidate = self.approved("install")
         await self.w.execute(candidate)
-        self.store.queue_lifecycle("disable")
-        await self.w.process_next_lifecycle()
-        self.store.queue_lifecycle("start", "example")
-        await self.w.process_offline()
-        self.assertTrue(self.store.lifecycle_target("example")["enabled"])
-        self.assertFalse(self.store.lifecycle_target("example")["installed"])
-        self.assertEqual("deferred", self.store.get_operation(candidate["id"])["status"])
-        self.store.queue_lifecycle("enable")
-        await self.w.process_next_lifecycle()
         self.assertEqual("succeeded", self.store.get_operation(candidate["id"])["status"])
+        self.assertTrue(self.store.lifecycle_target("example")["enabled"])
+        self.assertTrue(self.backend.rows["example"]["process"]["status"] == "running")
+        self.assertFalse(self.granted())
+        self.r.set_tool("example/status", {"review": True, "grants": ["interactive"]})
         self.assertTrue(self.granted())
 
     async def test_slow_preparation_preserves_old_access(self):
@@ -423,7 +399,10 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RegistryError, "uninstall"):
             self.remove_registration()
         removal = self.approved("uninstall")
-        await self.w.execute(removal)
+        await self.e._retire_installation("example")
+        state = hd.begin_cutover(self.r._connect, "example", removal["id"], removal["id"])
+        hd.commit_uninstall(self.r._connect, "example", self.e._deployment_identity(state))
+        self.store.record_outcome(removal["id"], committed=True, outcome="Legacy retirement")
         port = self.state()["port"]
         pending = self.management.create_request("install", "example", "example")
         with self.assertRaisesRegex(RegistryError, "unfinished"):
@@ -462,19 +441,58 @@ class ExecutorTests(unittest.IsolatedAsyncioTestCase):
         await self.w.execute(candidate)
         self.assertEqual(self.store.get_operation(candidate["id"])["status"], "succeeded")
 
-    async def test_uninstall_reinstall_preserves_registry_and_intent(self):
+    def assert_registration_removed(self):
+        self.assertFalse(any(s["id"] == "example" for s in self.r.sources()))
+        self.assertFalse(any(t["source_id"] == "example" for t in self.r.tools()))
+        self.assertFalse(hd.list_deployments(self.r._connect))
+        self.assertFalse(self.management.installed())
+        self.assertFalse(self.granted())
+        self.assertFalse(self.store.installation_record("example")["installed"])
+        self.assertNotIn("example", self.backend.rows)
+
+    async def test_uninstall_removes_registration_and_releases_port(self):
         await self.initial()
-        self.r.set_source("example", enabled=False)
+        old_port = self.state()["port"]
+        old_source = hd.owned_source_config(self.r._connect, "example")
         remove = self.approved("uninstall")
         await self.w.execute(remove)
         self.assertEqual(self.store.get_operation(remove["id"])["status"], "succeeded")
-        self.assertIsNone(self.state()["committed_version"])
-        self.assertTrue(self.state()["gate_closed"])
+        self.assert_registration_removed()
+        self.assertTrue(self.r.host_uninstall_committed("example", remove["id"]))
+        self.assertIn("example", self.management.list_recipes())
+        other = self.management.create_request("install", "other", "example")
+        self.assertEqual(hd.get_deployment(self.r._connect, "other")["port"], old_port)
         reinstall = self.approved("install")
         await self.w.execute(reinstall)
         self.assertEqual(self.store.get_operation(reinstall["id"])["status"], "succeeded")
+        self.assertNotEqual(self.state()["port"], old_port)
+        self.assertGreater(hd.owned_source_config(self.r._connect, "example")["revision"], old_source["revision"])
+        self.assertFalse(self.r._store_discovery(old_source, [descriptor()]))
         self.assertFalse(self.granted())
-        self.r.set_source("example", enabled=True)
+
+    async def test_crash_after_uninstall_commit_recovers_without_reinstall(self):
+        await self.initial()
+        remove = self.approved("uninstall")
+        with patch.object(self.e, "_finish_uninstall", side_effect=Interrupted):
+            with self.assertRaises(Interrupted):
+                await self.w.execute(remove)
+        self.assertTrue(self.r.host_uninstall_committed("example", remove["id"]))
+        self.assertFalse(hd.list_deployments(self.r._connect))
+        self.assertEqual(self.store.running_operation()["id"], remove["id"])
+        await self.w.recover_interrupted_operation()
+        self.assertEqual(self.store.get_operation(remove["id"])["status"], "succeeded")
+        self.assert_registration_removed()
+
+    async def test_crash_before_uninstall_commit_restores_predecessor(self):
+        old = await self.initial()
+        remove = self.approved("uninstall")
+        with patch.object(self.r, "commit_host_uninstall", side_effect=Interrupted):
+            with self.assertRaises(Interrupted):
+                await self.w.execute(remove)
+        self.assertFalse(self.r.host_uninstall_committed("example", remove["id"]))
+        await self.w.recover_interrupted_operation()
+        self.assertEqual(self.store.get_operation(remove["id"])["status"], "failed")
+        self.assertEqual(self.state()["committed_version"], old["id"])
         self.assertTrue(self.granted())
 
 

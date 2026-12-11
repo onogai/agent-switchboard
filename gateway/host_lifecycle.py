@@ -64,7 +64,7 @@ class HostLifecycle:
                 await self.backend.request("/runtime", {"enabled": False})
                 await self._wait_runtime("passive")
             for state in states:
-                if state["committed_version"] is None and state["operation_id"] is None:
+                if hd.is_empty_reservation(state):
                     continue
                 target = state["source_id"]
                 try:

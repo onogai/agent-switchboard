@@ -178,6 +178,17 @@ def unavailable_tool(target, arguments=None):
     print("PASS: real Gateway dispatch blocked for " + target, flush=True)
 
 
+def require_removed(target):
+    require(not any(row["installation"]["id"] == target for row in manage("installed")),
+            "Uninstalled MCP remains in Host management")
+    command("docker", "exec", container("mcp"), "python", "-c",
+            "from gateway.registry import Registry; import sys; "
+            "assert not any(s['id']==sys.argv[1] for s in Registry().sources())", target)
+    command("docker", "exec", container(HOST_SERVICE), "python", "-c",
+            "from host import state; import sys; "
+            "assert not state.installation_path(sys.argv[1]).exists()", target)
+
+
 def denied(target):
     row = manage("inspect-installation", target)
     require(row["deployment"]["gate_closed"] == 1, "Unavailable source gate open")
@@ -235,15 +246,13 @@ def logical_lifecycle():
     request = manage("request", "uninstall", target)
     manage("approve", request["id"], "--digest", request["digest"])
     wait_operation(request["id"])
-    removed = manage("inspect-installation", target)
-    require(not removed["installation"]["installed"] and removed["deployment"]["committed_version"] is None,
-            "Uninstall did not commit removal")
-    denied(target)
+    require_removed(target)
+    unavailable_tool(target)
     request_version(target, "v5", "http", "install")
-    require(manage("inspect-installation", target)["endpoint"] == old["endpoint"],
-            "Reinstall changed endpoint")
+    unavailable_tool(target)
+    grant(target)
     call_tool(target, "v5:8")
-    print("PASS: uninstall/reinstall retained data, endpoint and grants", flush=True)
+    print("PASS: uninstall removed registration; reinstall retained data but not grants", flush=True)
 
 
 # Public test-only branch in Shared, not a production dependency.
@@ -292,13 +301,14 @@ def git_installation():
     request = manage("request", "uninstall", "githttp")
     manage("approve", request["id"], "--digest", request["digest"])
     wait_operation(request["id"])
-    denied("githttp")
+    require_removed("githttp")
+    unavailable_tool("githttp")
     git_version("githttp", GIT_FIXTURE_V2, "http", "install")
-    require(manage("inspect-installation", "githttp")["endpoint"] == old["endpoint"],
-            "Git reinstall changed endpoint")
+    unavailable_tool("githttp")
+    grant("githttp")
     call_tool("githttp", "v2:4")
     print("PASS: actual public Git checkout, isolated dependency install, both transports, "
-          "failed preparation, update and reinstall with retained state/grants", flush=True)
+          "failed preparation, update and reinstall with retained state but fresh grants", flush=True)
 
 
 # Test-only execution in the trusted Manager container after stopping
@@ -743,11 +753,10 @@ def third_party_recipes(checkout):
                         "Uninstall plan does not explain retained state")
                 decide(op)
                 wait_operation(op["id"])
-                removed = client.request(api + "/installed/" + target)
-                require(not removed["installation"]["installed"] and
-                        removed["deployment"]["committed_version"] is None and
-                        removed["endpoint"] == row["endpoint"], "Uninstall did not preserve identity or remove committed version")
-                print("PASS: Manager uninstall of stopped " + target + " retained identity", flush=True)
+                require_removed(target)
+                sources = client.request("/admin/api/gateway/sources")["sources"]
+                require(not any(s["id"] == target for s in sources), "Uninstalled upstream remains in Gateway")
+                print("PASS: Manager uninstall of stopped " + target + " removed installation and registration", flush=True)
     sources = client.request("/admin/api/gateway/sources")["sources"]
     youtube = next(s for s in sources if s["id"] == "youtube")
     require(youtube["url"] == "https://example.test/[hidden]" and not youtube["enabled"],

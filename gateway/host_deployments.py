@@ -55,7 +55,7 @@ def require_ordinary_endpoint(url):
 
 
 # Query in a transaction with the source mutation. The FK is intentionally
-# not cascading: owned source identity survives uninstall.
+# not cascading: source and deployment are deleted in the same transaction.
 def find_owned_source(db, source_id):
     return db.execute("SELECT * FROM host_deployments WHERE source_id=?", (source_id,)).fetchone()
 
@@ -69,6 +69,16 @@ def is_empty_reservation(row):
     return (row["gate_closed"] == 1 and row["committed_version"] is None
             and row["candidate_version"] is None
             and row["operation_id"] == row["committed_operation"])
+
+
+def next_source_revision(db, source_id):
+    """Fence stale discovery/dispatch when a deleted source ID is reused."""
+    row = db.execute("SELECT before_json FROM audit WHERE action='source_delete' AND target=? "
+                     "ORDER BY id DESC LIMIT 1", (source_id,)).fetchone()
+    if row is None:
+        return 0
+    import json
+    return json.loads(row["before_json"])["revision"] + 1
 
 
 def reserve_source(connect, source_id, http_path):
@@ -94,8 +104,8 @@ def reserve_source(connect, source_id, http_path):
         if port is None:
             raise RegistryError("No free Host port")
         endpoint = f"http://mcp-host:{port}{http_path}"
-        db.execute("INSERT INTO sources(id,kind,url,auth_type,trusted) VALUES(?,'http',?,'none',0)",
-                   (source_id, endpoint))
+        db.execute("INSERT INTO sources(id,kind,url,auth_type,trusted,revision) VALUES(?,'http',?,'none',0,?)",
+                   (source_id, endpoint, next_source_revision(db, source_id)))
         db.execute("INSERT INTO host_deployments(source_id,port,http_path) VALUES(?,?,?)",
                    (source_id, port, http_path))
         return dict(find_owned_source(db, source_id))
@@ -202,7 +212,7 @@ def abandon_uncommitted_install(connect, source_id, generation, operation_id):
 
 
 def commit_uninstall(connect, source_id, deployment):
-    """The authoritative marker for uninstall; preserve contracts and intent."""
+    """Legacy retirement marker (retained for compatibility tests only)."""
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         row = find_owned_source(db, source_id)

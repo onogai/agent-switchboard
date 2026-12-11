@@ -211,9 +211,8 @@ class HostExecutor:
                     raise HostError("Physical Host transition before retirement")
                 await self._set_phase(op, "retiring")
                 await self._retire_installation(target)
-                await asyncio.to_thread(hd.commit_uninstall, self.connect, target, self._deployment_identity(state))
-                await self._record_outcome(op, True, "Uninstalled; persistent data and contracts retained")
-                await self._discard_version(target, previous)
+                await asyncio.to_thread(self.registry.commit_host_uninstall, target, self._deployment_identity(state))
+                await self._finish_uninstall(op)
                 return
             await self._set_phase(op, "switching")
             async with asyncio.timeout(self.readiness):
@@ -230,6 +229,12 @@ class HostExecutor:
                 await self._discard_version(target, previous)
         except Exception as exc:
             await self.recover(op, reason=f"{type(exc).__name__}: {str(exc)[:300]}")
+
+    async def _finish_uninstall(self, op):
+        # The Registry deletion is already committed. Discard is idempotent and
+        # can be retried after interruption without recreating the source.
+        await self._discard_version(op["target"], op["snapshot"]["plan"]["version"])
+        await self._record_outcome(op, True, "Uninstalled; registration and grants removed, persistent data retained")
 
     async def restore_authoritative_version(self, target, state, *, restart=False):
         """Restore the authoritative version, without dependency work."""
@@ -276,6 +281,10 @@ class HostExecutor:
 
     async def recover(self, op, *, reason="Interrupted operation"):
         target = op["target"]
+        if op["action"] == "uninstall" and await asyncio.to_thread(
+                self.registry.host_uninstall_committed, target, op["id"]):
+            await self._finish_uninstall(op)
+            return
         deployments = await asyncio.to_thread(hd.list_deployments, self.connect)
         state = next((r for r in deployments if r["source_id"] == target), None)
         committed = state is not None and state["committed_operation"] == op["id"]
