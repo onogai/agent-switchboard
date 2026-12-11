@@ -1,0 +1,72 @@
+# Activity — MCP Analytics & UX Rework, revision 1 — implementation report
+
+Date: 2026-12-11. Branch: `feat/activity-analytics`. Status: implementation complete; first focused validation passed, repeated browser check after a test-only fixture correction in progress at the time of writing. Independent code review, merge and deployment are separate gates.
+
+## Scope and implementation plan
+
+Approved brief: [revision 1](activity-analytics.md) (`43512b74`); [approved architecture review](activity-analytics-review.md) (`8a6277d`), including N1–N5.
+
+1. Establish a common observation scope and precise metric contracts, independent of recording and legacy semantics.
+2. Implement three read responsibilities (aggregated analytics, valid correlation groups, paginated calls) and a small Manager-only HTTP adapter.
+3. Build separate view components and shared Calls, filters, formatting and navigation; drill down without treating a correlation as a Job.
+4. Self-review before CI, then validate SQLite semantics, protected Manager endpoints, legacy contracts, frontend model/build, browser flows and a representative retained-volume benchmark.
+
+## Delivered changes and commits
+
+- [`5b99cbd2`](https://github.com/onogai/agent-switchboard/commit/5b99cbd212ea5059ba57a07de68e5d72f7e3f08a): product implementation, test scripts and benchmark.
+- [`8c4b32cc`](https://github.com/onogai/agent-switchboard/commit/8c4b32ccc26f64ad0c253141d41660755233e04c): targeted CI only.
+- [`847746a4`](https://github.com/onogai/agent-switchboard/commit/847746a4ff99720552dfaa99526a0bddeee6ef4a): corrected browser fixture (separate realistic visual data and 52-source pagination scenario); no product code change after green CI.
+
+Backend: `gateway/activity_reads.py` contains ObservationScope, Page, shared outcome/response SQL and dedicated analytics/executions/calls methods; `gateway/activity_admin.py` owns validation, off-thread dispatch, lightweight current Registry labels and safe HTTP errors. Three GET endpoints under `/admin/api/gateway/activity/{analytics,executions,calls}` use the existing Manager guard. The original Activity recorder, legacy HTTP/MCP read behavior, source today summaries, database schema, indexes and retention are unchanged. No Tasks or Telegram changes.
+
+Frontend: `admin_ui/src/activity/{Analytics,Executions,Calls}.tsx` are independent presentations; `Controls.tsx` contains shared filters, outcomes, pagination and observation explanations; `contracts.ts`, `model.ts` and `format.ts` define DTOs, filter/sort state and display formatting. `GatewayActivity.tsx` owns navigation, drilldown stack and scoped dialogs; `adminApi.ts` provides typed transport. Execution details reuse Calls with ascending start/id order and fixed correlation scope. Existing MUI theme/design tokens and locale fallback conventions are used. No new runtime dependency, service, chart library, tracing framework or global store.
+
+## Semantic decisions and self-review
+
+- Counts describe observed Registry calls, not proof of upstream invocations; profile is a Registry profile, not a person. Error rate counts errors over all observed outcomes, cancellations separately. P95 nearest rank uses all recorded durations. Unknown outcomes and categories have explicit safe fallbacks; known response zeros and NULL observations are distinguished.
+- One half-open UTC window and WAL read transaction per response. SQL performs grouping, ranks, sorts and paging over all matching observations; no raw-history aggregation in JS. UTC buckets clipped at edges, local timestamps include offset. Current labels decorate IDs only; historical or unregistered identities remain visible. Distinct tool/profile/source options are capped at 1000 per category, with selected values retained and a truncation note.
+- Correlation ID is optional, reusable metadata, never trusted tracing or Tasks Job status. Valid lowercase 32-hex tags only in groups/coverage; untagged/invalid rows remain in Calls. Detail reflects the selected period/filters with a clear-filter action.
+- Global filters exclude view-specific status and correlation state; drilldowns preserve originating sort/page/filter on in-app Back. Calls pages explicitly use 50 (server 1–200, offset cap 100000). Legacy defaults unchanged. Views use rolling windows across requests, not a frozen export.
+- Self-review corrected the chronological detail's misleading status controls, scoped-dialog navigation losing period/profile, unsafe unknown error display, unavailable DB error classification (RegistryError subclasses ValueError), and inefficient period-wide correlation-detail option scans. Page-level tool labels avoid full Registry contracts. The isolated correlation detail improved from approximately 447 ms to 2.05 ms in the local 100k trial after using the existing correlation index for option queries.
+- Post-CI visual inspection identified an inconsistent synthetic page count and single-bucket chart in the initial screenshot fixture. The test-only commit above separates realistic visual evidence from the pagination test.
+
+## Targeted tests and visual evidence
+
+First focused run [48774172870](https://github.com/onogai/agent-switchboard/actions/runs/48774172870), commit `8c4b32cc`: **backend and frontend passed**. 24 Python tests (12 read-side, transport, protected API and existing Manager tests; 12 existing activity/correlation Registry tests), 2 frontend model tests, English/locale checks, TypeScript/Vite build and real Manager Chromium Playwright fixture smoke. Coverage includes error/cancelled drilldowns, chronological detail, Back preserving pagination/sort, source/tool Gateway dialogs, invalid queries, unavailable DB, no payload leak, empty/loading/error/retry, keyboard sorting, 1280/390 px and Light/Dark without page-level horizontal overflow.
+
+Second focused run [48774881058](https://github.com/onogai/agent-switchboard/actions/runs/48774881058), commit `847746a4`: backend passed (same 24 tests), actual recorder benchmark passed, frontend build/model passed; browser smoke pending when report drafted.
+
+Initial screenshot artifact [activity-fixture-screenshots (12 PNGs)](https://github.com/onogai/agent-switchboard/actions/runs/48774172870/artifacts/16516514399) was downloaded and visually inspected at both sizes/themes. This initial fixture has artificial pagination and one bucket; use corrected rerun for final representative visual evidence. Screenshots are from built Manager with synthetic HTTP responses, not production. Each view is captured in both themes and widths. The Activity-specific Playwright script uses the existing Vite preview/fixture approach, Chromium and existing Playwright version. No WebKit/Safari manual validation or production deployment.
+
+## N4 — benchmark with actual recorder
+
+Reproduce: `python -m tests.benchmark_activity_reads` on a disposable DB, with existing requirements installed. Seed 100,000 observations over 29 days, 30 sources × 20 tools, three profiles, skewed durations, mixed outcomes/NULL/zero payload measurements and 2,000 reusable tags (60% tagged). Real Activity.provision/record_tool_call and WAL. Five timed read repetitions per query, Python 3.12.16 / SQLite 3.45.1, Ubuntu 24.04 GitHub-hosted x86_64. Independent runs on AWS Linux 7.0.0-1018 and Azure Linux 7.0.0-1020; variability is expected. Exact query parameters and full JSON in artifacts [run 1](https://github.com/onogai/agent-switchboard/actions/runs/48774172870/artifacts/16517194225) and [run 2](https://github.com/onogai/agent-switchboard/actions/runs/48774881058/artifacts/16518041032).
+
+| Query | Run 1 median (ms) | Run 1 max (ms) | Run 2 median (ms) | Run 2 max (ms) |
+|---|---:|---:|---:|---:|
+| Analytics MCP, 30d | 966.15 | 968.98 | 1292.14 | 1340.00 |
+| Analytics Tool sorted by P95, 30d | 975.94 | 991.08 | 1289.35 | 1290.86 |
+| Analytics Tool, selective source/profile, 24h | 8.30 | 9.37 | 12.47 | 15.07 |
+| Executions sorted by total bytes, 30d | 616.94 | 618.82 | 816.45 | 834.86 |
+| Calls page offset 500, 30d | 503.46 | 505.06 | 675.24 | 685.44 |
+| Correlation detail, 30d | 0.73 | 1.10 | 0.91 | 1.26 |
+
+EXPLAIN: broad matching query uses `tool_calls_time (started_at>? AND started_at<?)`; selective query uses `tool_calls_source_time (source_id=? AND started_at>? AND started_at<?)`. Temporary B-trees for window ordering/grouping and aggregate sort are expected. No schema/index change.
+
+| Recorder (100 calls each) | Run 1 baseline | Run 1 concurrent | Run 2 baseline | Run 2 concurrent |
+|---|---:|---:|---:|---:|
+| Saved / attempted | 100/100 | 100/100 | 100/100 | 100/100 |
+| Dropped | 0 | 0 | 0 | 0 |
+| Median ms | 0.66 | 0.46 | 1.44 | 0.61 |
+| P95 ms | 0.84 | 0.54 | 36.36 | 1.81 |
+| Max ms | 1.42 | 0.82 | 143.23 | 147.07 |
+
+One wide reader completed during each writer experiment (1002.25 ms and 1475.91 ms). No loss observed; this is not proof of zero production contention. Run 2 has sizeable wall-clock latency outliers even without concurrent analytics, so no claimed writer speedup. Broad 30-day aggregation costs roughly 1–1.3 seconds on these runners, not instantaneous; default 24-hour selective queries and correlation detail are much cheaper. No new indexes/cache or speculative scheduler. Retest on operator hardware if scale changes.
+
+## Acceptance and remaining limits
+
+- A1–A4: implementation delivered and targeted SQLite/API/legacy/browser tests passed on product commit. Same read-side semantics across SQL/API/UI. Browser fixture corrected separately after first green run.
+- A5: real Chromium fixture runs and screenshots at 1280/390 and both themes; initial visual inspection done, corrected fixture rerun pending. New strings use existing English-source localization fallback; no comprehensive new Ukrainian/Spanish translation pass. No WebKit or manual production acceptance.
+- A6: actual 100k benchmark, EXPLAIN, saved/dropped counts and writer latency measured on two runners. Focused branch-only CI workflow added because existing push triggers do not cover this feature branch and connector has no dispatch action. It uses existing test infrastructure without full deployment regression. Review whether to keep branch-specific trigger or integrate the check into standard CI before merge.
+- Local isolated development tests used a fixture DB and copied HTTP helper; actual dependency/Manager validation is the GitHub-hosted run, not the local transpilation check. No complete tracing, no immutable cross-request snapshot, no inferred Jobs, no production data.
+- Independent code review, full infrastructure regression, merge and deployment not performed. No production changes.
