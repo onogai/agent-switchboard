@@ -1,6 +1,6 @@
 # Activity — MCP Analytics & UX Rework, revision 1 — implementation report
 
-Date: 2026-12-11. Branch: `feat/activity-analytics`. Status: implementation complete; two focused runs passed, final validation after a screenshot-driven UI correction in progress at the time of writing. Independent code review, merge and deployment are separate gates.
+Date: 2026-12-11. Branch: `feat/activity-analytics`. Status: implementation complete; all three focused validation runs passed, including the final screenshot-driven UI corrections. Ready for independent code review. Independent code review, merge and deployment are separate gates.
 
 ## Scope and implementation plan
 
@@ -37,39 +37,39 @@ First focused run [48774172870](https://github.com/onogai/agent-switchboard/acti
 
 Second focused run [48774881058](https://github.com/onogai/agent-switchboard/actions/runs/48774881058), commit `847746a4`: **backend and frontend passed** (same 24 Python tests, 2 frontend tests, actual recorder benchmark, build and Chromium smoke).
 
-Initial screenshot artifact [activity-fixture-screenshots (12 PNGs)](https://github.com/onogai/agent-switchboard/actions/runs/48774172870/artifacts/16516514399) was downloaded and visually inspected at both sizes/themes. This initial fixture has artificial pagination and one bucket. The corrected [second-run artifact](https://github.com/onogai/agent-switchboard/actions/runs/48774881058/artifacts/16518047807) was also downloaded and inspected in all 12 combinations. It confirmed the chart zero-height issue described above; final screenshot evidence will come from the third run. Screenshots are from built Manager with synthetic HTTP responses, not production. Each view is captured in both themes and widths. The Activity-specific Playwright script uses the existing Vite preview/fixture approach, Chromium and existing Playwright version. No WebKit/Safari manual validation or production deployment.
+Initial screenshot artifact [activity-fixture-screenshots (12 PNGs)](https://github.com/onogai/agent-switchboard/actions/runs/48774172870/artifacts/16516514399) was downloaded and visually inspected at both sizes/themes. This initial fixture has artificial pagination and one bucket. The corrected [second-run artifact](https://github.com/onogai/agent-switchboard/actions/runs/48774881058/artifacts/16518047807) was also downloaded and inspected in all 12 combinations. It confirmed the chart zero-height issue described above; the third run supplies the final evidence. Screenshots are from built Manager with synthetic HTTP responses, not production. Each view is captured in both themes and widths. The Activity-specific Playwright script uses the existing Vite preview/fixture approach, Chromium and existing Playwright version. No WebKit/Safari manual validation or production deployment.
 
-Final run [48775492764](https://github.com/onogai/agent-switchboard/actions/runs/48775492764), commit `58504571`, queued/in progress when this update was recorded.
+Final run [48775492764](https://github.com/onogai/agent-switchboard/actions/runs/48775492764), commit `58504571`: **backend and frontend passed** (24 Python tests, 2 model tests, full Manager build, actual recorder benchmark, Chromium smoke including zero-bucket geometry assertion). Final [12 screenshots](https://github.com/onogai/agent-switchboard/actions/runs/48775492764/artifacts/16518995719) downloaded and visually inspected at 1280 and 390 px, light/dark, all three views. Confirmed correct empty-bucket markers, readable tool-column width with local table scroll, compact inline response summary and coherent counts. Fixture data only.
 
 ## N4 — benchmark with actual recorder
 
-Reproduce: `python -m tests.benchmark_activity_reads` on a disposable DB, with existing requirements installed. Seed 100,000 observations over 29 days, 30 sources × 20 tools, three profiles, skewed durations, mixed outcomes/NULL/zero payload measurements and 2,000 reusable tags (60% tagged). Real Activity.provision/record_tool_call and WAL. Five timed read repetitions per query, Python 3.12.16 / SQLite 3.45.1, Ubuntu 24.04 GitHub-hosted x86_64. Independent runs on AWS Linux 7.0.0-1018 and Azure Linux 7.0.0-1020; variability is expected. Exact query parameters and full JSON in artifacts [run 1](https://github.com/onogai/agent-switchboard/actions/runs/48774172870/artifacts/16517194225) and [run 2](https://github.com/onogai/agent-switchboard/actions/runs/48774881058/artifacts/16518041032).
+Reproduce: `python -m tests.benchmark_activity_reads` on a disposable DB, with existing requirements installed. Seed 100,000 observations over 29 days, 30 sources × 20 tools, three profiles, skewed durations, mixed outcomes/NULL/zero payload measurements and 2,000 reusable tags (60% tagged). Real Activity.provision/record_tool_call and WAL. Five timed read repetitions per query, Python 3.12.16 / SQLite 3.45.1, Ubuntu 24.04 GitHub-hosted x86_64. Independent runs on AWS Linux 7.0.0-1018 and Azure Linux 7.0.0-1020; variability is expected. Exact query parameters and full JSON in artifacts [run 1](https://github.com/onogai/agent-switchboard/actions/runs/48774172870/artifacts/16517194225) [run 2](https://github.com/onogai/agent-switchboard/actions/runs/48774881058/artifacts/16518041032) and [final run 3](https://github.com/onogai/agent-switchboard/actions/runs/48775492764/artifacts/16518571127).
 
-| Query | Run 1 median (ms) | Run 1 max (ms) | Run 2 median (ms) | Run 2 max (ms) |
-|---|---:|---:|---:|---:|
-| Analytics MCP, 30d | 966.15 | 968.98 | 1292.14 | 1340.00 |
-| Analytics Tool sorted by P95, 30d | 975.94 | 991.08 | 1289.35 | 1290.86 |
-| Analytics Tool, selective source/profile, 24h | 8.30 | 9.37 | 12.47 | 15.07 |
-| Executions sorted by total bytes, 30d | 616.94 | 618.82 | 816.45 | 834.86 |
-| Calls page offset 500, 30d | 503.46 | 505.06 | 675.24 | 685.44 |
-| Correlation detail, 30d | 0.73 | 1.10 | 0.91 | 1.26 |
+| Query | Run 1 median/max ms | Run 2 median/max ms | Final run 3 median/max ms |
+|---|---:|---:|---:|
+| Analytics MCP, 30d | 966.15 / 968.98 | 1292.14 / 1340.00 | 1604.42 / 1641.92 |
+| Analytics Tool sorted by P95, 30d | 975.94 / 991.08 | 1289.35 / 1290.86 | 1602.78 / 1611.56 |
+| Analytics Tool, selective source/profile, 24h | 8.30 / 9.37 | 12.47 / 15.07 | 13.80 / 15.37 |
+| Executions sorted by total bytes, 30d | 616.94 / 618.82 | 816.45 / 834.86 | 993.24 / 1000.67 |
+| Calls page offset 500, 30d | 503.46 / 505.06 | 675.24 / 685.44 | 834.87 / 848.27 |
+| Correlation detail, 30d | 0.73 / 1.10 | 0.91 / 1.26 | 1.21 / 1.54 |
 
 EXPLAIN: broad matching query uses `tool_calls_time (started_at>? AND started_at<?)`; selective query uses `tool_calls_source_time (source_id=? AND started_at>? AND started_at<?)`. Temporary B-trees for window ordering/grouping and aggregate sort are expected. No schema/index change.
 
-| Recorder (100 calls each) | Run 1 baseline | Run 1 concurrent | Run 2 baseline | Run 2 concurrent |
-|---|---:|---:|---:|---:|
-| Saved / attempted | 100/100 | 100/100 | 100/100 | 100/100 |
-| Dropped | 0 | 0 | 0 | 0 |
-| Median ms | 0.66 | 0.46 | 1.44 | 0.61 |
-| P95 ms | 0.84 | 0.54 | 36.36 | 1.81 |
-| Max ms | 1.42 | 0.82 | 143.23 | 147.07 |
+| Recorder (100 calls each) | Run 1 baseline/concurrent | Run 2 baseline/concurrent | Final run 3 baseline/concurrent |
+|---|---:|---:|---:|
+| Saved / attempted | 100/100 both | 100/100 both | 100/100 both |
+| Dropped | 0 / 0 | 0 / 0 | 0 / 0 |
+| Median ms | 0.66 / 0.46 | 1.44 / 0.61 | 1.42 / 0.62 |
+| P95 ms | 0.84 / 0.54 | 36.36 / 1.81 | 2.05 / 1.19 |
+| Max ms | 1.42 / 0.82 | 143.23 / 147.07 | 2.86 / 2.85 |
 
-One wide reader completed during each writer experiment (1002.25 ms and 1475.91 ms). No loss observed; this is not proof of zero production contention. Run 2 has sizeable wall-clock latency outliers even without concurrent analytics, so no claimed writer speedup. Broad 30-day aggregation costs roughly 1–1.3 seconds on these runners, not instantaneous; default 24-hour selective queries and correlation detail are much cheaper. No new indexes/cache or speculative scheduler. Retest on operator hardware if scale changes.
+One wide reader completed during each writer experiment (1002.25 ms, 1475.91 ms and 1660.03 ms). No loss observed; this is not proof of zero production contention. Run 2 has sizeable wall-clock latency outliers even without concurrent analytics, so no claimed writer speedup. Broad 30-day aggregation costs roughly 1–1.6 seconds on these runners, not instantaneous; default 24-hour selective queries and correlation detail are much cheaper. No new indexes/cache or speculative scheduler. Retest on operator hardware if scale changes.
 
 ## Acceptance and remaining limits
 
-- A1–A4: implementation delivered and targeted SQLite/API/legacy/browser tests passed in two runs. Same read-side semantics across SQL/API/UI. Final regression rerun includes the small visual fixes.
-- A5: real Chromium fixture runs and screenshots at 1280/390 and both themes; two screenshot sets inspected; final chart/column correction rerun pending. New strings use existing English-source localization fallback; no comprehensive new Ukrainian/Spanish translation pass. No WebKit or manual production acceptance.
-- A6: actual 100k benchmark, EXPLAIN, saved/dropped counts and writer latency measured on two runners. Focused branch-only CI workflow added because existing push triggers do not cover this feature branch and connector has no dispatch action. It uses existing test infrastructure without full deployment regression. Review whether to keep branch-specific trigger or integrate the check into standard CI before merge.
+- A1–A4: implementation delivered and targeted SQLite/API/legacy/browser tests passed in three runs. Same read-side semantics across SQL/API/UI. Final regression rerun includes the small visual fixes.
+- A5: real Chromium fixture runs and screenshots at 1280/390 and both themes; all three screenshot sets inspected; final chart/column correction passed the browser assertion and visual inspection. New strings use existing English-source localization fallback; no comprehensive new Ukrainian/Spanish translation pass. No WebKit or manual production acceptance.
+- A6: actual 100k benchmark, EXPLAIN, saved/dropped counts and writer latency measured in three independent runner jobs. Focused branch-only CI workflow added because existing push triggers do not cover this feature branch and connector has no dispatch action. It uses existing test infrastructure without full deployment regression. Review whether to keep branch-specific trigger or integrate the check into standard CI before merge.
 - Local isolated development tests used a fixture DB and copied HTTP helper; actual dependency/Manager validation is the GitHub-hosted run, not the local transpilation check. No complete tracing, no immutable cross-request snapshot, no inferred Jobs, no production data.
 - Independent code review, full infrastructure regression, merge and deployment not performed. No production changes.
