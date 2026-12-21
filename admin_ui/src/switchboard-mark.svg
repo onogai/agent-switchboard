@@ -1,21 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-labelledby="title">
-  <title id="title">Switchboard routing matrix</title>
-  <rect width="64" height="64" rx="15" fill="#0F172A"/>
-  <g stroke="#CBD5E1" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M16 15c10 0 8 11 16 17"/>
-    <path d="M16 32h16"/>
-    <path d="M16 49c10 0 8-11 16-17"/>
-    <path d="M32 32c8-6 6-17 16-17"/>
-    <path d="M32 32c8 6 6 17 16 17"/>
-  </g>
-  <path d="M32 32h16" stroke="#3B82F6" stroke-width="4.2" stroke-linecap="round"/>
-  <g fill="#F8FAFC">
-    <circle cx="13" cy="15" r="4.6"/>
-    <circle cx="13" cy="32" r="4.6"/>
-    <circle cx="13" cy="49" r="4.6"/>
-    <circle cx="51" cy="15" r="4.6"/>
-    <circle cx="51" cy="49" r="4.6"/>
-  </g>
-  <circle cx="32" cy="32" r="6.1" fill="#1D4ED8" stroke="#60A5FA" stroke-width="2.4"/>
-  <circle cx="51" cy="32" r="5.1" fill="#1D4ED8" stroke="#3B82F6" stroke-width="2.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100" role="img" aria-label="Switchboard">
+ <defs>
+  <linearGradient id="active" x1="0%" y1="100%" x2="100%" y2="0%"><stop stop-color="#00998C"/><stop offset="1" stop-color="#00D8C6"/></linearGradient>
+  <linearGradient id="passive" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="160" y2="100"><stop stop-color="#B8ECE7"/><stop offset="1" stop-color="#8DDDD5"/></linearGradient>
+  <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"><rect width="160" height="100" fill="white"/><path d="M0 89 H33 C78 89 82 11 127 11 H160" fill="none" stroke="black" stroke-width="30"/></mask>
+ </defs>
+ <g fill="none" stroke="url(#passive)" stroke-width="22" mask="url(#gap)"><path d="M0 11 H33 C78 11 82 89 127 89 H160"/><path d="M0 50 H160"/></g>
+ <path d="M0 89 H33 C78 89 82 11 127 11 H160" fill="none" stroke="url(#active)" stroke-width="22"/>
 </svg>
