@@ -1,0 +1,72 @@
+name: Disposable deployment integration
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: switchboard-deployment-integration-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  deployment:
+    # Full acceptance is explicitly dispatched after feature integration.
+    # Public runs use GitHub-hosted CI; never expose the home runner to PRs.
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","switchboard-postgres-isolated"]') || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: 120
+    env:
+      SWITCHBOARD_TEST_DEPLOYMENT_DOCKER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: true
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Reset dedicated disposable test VM
+        if: runner.environment == 'self-hosted'
+        env:
+          SWITCHBOARD_TEST_RESET_DOCKER: '1'
+        run: python3 tests/integration/reset_docker.py
+      - name: Verify dedicated Docker environment
+        run: |
+          test "$(id -u)" -ne 0
+          test "$(id -g)" -ne 0
+          docker version
+          docker compose version
+          test -z "$(docker ps -aq)"
+          test -z "$(docker volume ls -q)"
+      - name: Select Core-only regression fixture
+        # These legacy tests intentionally exercise the supported no-Host
+        # installation. Host-present acceptance is the separate pinned suite.
+        # Preserve cached layers; hide only the exact pinned image tag.
+        run: |
+          image="$(python3 -c 'from installer.host_contract import HOST_IMAGE; print(HOST_IMAGE)')"
+          if docker image inspect "$image" >/dev/null 2>&1; then
+            backup="switchboard-host-regression-cache:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            docker image tag "$image" "$backup"
+            printf 'SB_REGRESSION_HOST_IMAGE=%s\nSB_REGRESSION_HOST_BACKUP=%s\n' "$image" "$backup" >> "$GITHUB_ENV"
+            docker image rm "$image"
+          fi
+      - name: Core acceptance and fresh-checkout retained reinstall
+        run: python3 tests/integration/core_acceptance.py
+      - name: Registry, grants, discovery, retained state and Activity
+        run: python3 tests/integration/registry_acceptance.py
+      - name: Tasks-owned PostgreSQL, actual schedule and Manager/Gateway
+        run: python3 tests/integration/tasks.py
+      - name: Tasks standalone Docker and sandbox regression
+        run: python3 tests/integration/tasks.py --standalone
+      - name: Native add-on packages and Core integration
+        run: python3 tests/integration/native_addons.py
+      - name: Restore cached pinned Host tag
+        if: always()
+        run: |
+          if [ -n "${SB_REGRESSION_HOST_BACKUP:-}" ]; then
+            docker image tag "$SB_REGRESSION_HOST_BACKUP" "$SB_REGRESSION_HOST_IMAGE"
+            docker image rm "$SB_REGRESSION_HOST_BACKUP"
+          fi
+      - name: Verify Docker environment was cleaned
+        if: always()
+        run: |
+          docker ps -a --format '{{.Names}} {{.Status}}'
+          docker volume ls
+          test -z "$(docker ps -aq)"
+          test -z "$(docker volume ls -q)"

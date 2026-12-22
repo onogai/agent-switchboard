@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+root_args=()
+if [[ "${1:-}" == "--state-root" ]]; then
+  if [[ $# -lt 3 || -z "$2" ]]; then
+    echo "Usage: ./switchboard [--state-root PATH] COMMAND ..." >&2
+    exit 2
+  fi
+  root_args=("$1" "$2")
+  shift 2
+fi
+require_shared() {
+  if [[ ! -f switchboard_shared/deployment.py ]]; then
+    echo "Shared dependency missing; run git submodule update --init --recursive" >&2
+    exit 1
+  fi
+}
+case "${1:-}" in
+  snapshot|restore)
+    echo "Snapshot/restore commands have been removed; use external infrastructure backups." >&2
+    exit 2
+    ;;
+  addon)
+    shift
+    case "${1:-}" in
+      install|logs|restart|update|redeploy|uninstall|start|stop)
+        require_shared
+        exec python3 -m installer.addon_deployment ${root_args[@]+"${root_args[@]}"} "$@"
+        ;;
+      http://*|https://*|ssh://*|git@*)
+        require_shared
+        exec python3 -m installer.addon_deployment ${root_args[@]+"${root_args[@]}"} install "$@"
+        ;;
+      *)
+        echo "Usage: ./switchboard addon <git-url> [--ref BRANCH] [--name NAME]" >&2
+        echo "       ./switchboard addon {install|logs|restart|update|redeploy|start|stop|uninstall} ..." >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  addons)
+    require_shared
+    exec python3 -m installer.addon_deployment ${root_args[@]+"${root_args[@]}"} list
+    ;;
+  host)
+    shift
+    exec python3 -m installer.host_cli ${root_args[@]+"${root_args[@]}"} "$@"
+    ;;
+  install|init|up|doctor|admin|restart-core)
+    exec python3 -m installer.install_cli ${root_args[@]+"${root_args[@]}"} "$@"
+    ;;
+  *)
+    exec python3 -m installer.mcp_installer ${root_args[@]+"${root_args[@]}"} "$@"
+    ;;
+esac

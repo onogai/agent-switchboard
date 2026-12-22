@@ -1,0 +1,41 @@
+name: Core and Manager CI
+on:
+  push:
+    branches: [main, feat/public-release]
+    paths-ignore:
+      - 'docs/refactoring/**'
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: switchboard-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    timeout-minutes: 30
+    # Private development only: use the isolated Lima runner for trusted branches.
+    # The public repository uses GitHub-hosted CI; never run public PRs at home.
+    # The private release branch is tested on filtered pushes, not cumulative PR diffs.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.event.repository.private)) ||
+      (github.event_name == 'pull_request' &&
+       (!github.event.repository.private ||
+        (github.event.pull_request.head.repo.full_name == github.repository &&
+         github.head_ref != 'feat/public-release')))
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","switchboard-postgres-isolated"]') || fromJSON('["ubuntu-latest"]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python tests
+        run: |
+          python -m venv "$RUNNER_TEMP/switchboard-venv"
+          "$RUNNER_TEMP/switchboard-venv/bin/python" -m pip install -r requirements.txt
+          "$RUNNER_TEMP/switchboard-venv/bin/python" -m compileall -q gateway infrastructure_admin installer tests scripts/check-public-oauth.py
+          "$RUNNER_TEMP/switchboard-venv/bin/python" -m unittest discover -s tests -p 'test_*.py' -v

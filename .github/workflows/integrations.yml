@@ -1,0 +1,56 @@
+name: Optional MCP integration checks
+on:
+  workflow_dispatch:
+
+jobs:
+  chollometro-plugin-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the real upstream with the generic adapter (no legacy bridge)
+        run: |
+          git clone --depth 1 https://github.com/gek0v/chollometro-cli.git /tmp/chollometro-upstream
+          git -C /tmp/chollometro-upstream fetch --depth 1 origin 56892d88183c6fcef2834abe7873393f1e43c4a6
+          git -C /tmp/chollometro-upstream checkout --detach 56892d88183c6fcef2834abe7873393f1e43c4a6
+          mkdir -p /tmp/chollometro-plugin
+          mv /tmp/chollometro-upstream /tmp/chollometro-plugin/upstream
+          python3 - <<'PY'
+          from pathlib import Path
+          from installer.mcp_installer import DOCKERFILE, DOCKERIGNORE
+          Path('/tmp/chollometro-plugin/Dockerfile').write_text(DOCKERFILE)
+          Path('/tmp/chollometro-plugin/.dockerignore').write_text(DOCKERIGNORE)
+          PY
+          docker build -t chollometro-generic-adapter:ci /tmp/chollometro-plugin
+      - name: MCP tools/list through the real generic Supergateway adapter
+        run: |
+          docker network create chollometro-smoke
+          docker run -d --name chollometro-smoke-mcp --network chollometro-smoke \
+            --read-only --tmpfs /tmp:rw,nosuid,size=64m \
+            chollometro-generic-adapter:ci \
+            --stdio "node dist/cli.js mcp" --outputTransport streamableHttp \
+            --host 0.0.0.0 --port 8000 --healthEndpoint /healthz
+          for i in $(seq 1 35); do
+            if docker exec chollometro-smoke-mcp node -e \
+              "fetch('http://127.0.0.1:8000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec chollometro-smoke-mcp node -e \
+            "fetch('http://127.0.0.1:8000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+          docker run --rm --network chollometro-smoke \
+            --mount "type=bind,source=$PWD/installer/mcp_probe.py,target=/test.py,readonly" \
+            ghcr.io/astral-sh/uv:python3.12-trixie-slim \
+            uv run --no-project --with fastmcp==4.2.0 python /test.py \
+            --url http://chollometro-smoke-mcp:8000/mcp \
+            --expect-tool chollometro_hot_deals
+          docker run --rm --network chollometro-smoke \
+            --mount "type=bind,source=$PWD/installer/mcp_probe.py,target=/test.py,readonly" \
+            ghcr.io/astral-sh/uv:python3.12-trixie-slim \
+            uv run --no-project --with fastmcp==4.2.0 python /test.py \
+            --url http://chollometro-smoke-mcp:8000/mcp \
+            --expect-tool chollometro_clean_url
+      - name: Show sanitized adapter diagnostics on failure
+        if: failure()
+        run: |
+          docker logs --tail 60 chollometro-smoke-mcp 2>/dev/null || true

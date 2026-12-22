@@ -1,0 +1,51 @@
+{
+  "youtube": {
+    "id": "youtube",
+    "repository": "https://github.com/onogai/yt-dlp-mcp.git",
+    "commit": "f57793570569bbb3c683c4ce3071dd1d1853234f",
+    "recipe": "node-npm",
+    "transport": "stdio",
+    "command": [
+      "node",
+      "lib/index.mjs"
+    ],
+    "python_packages": [
+      "yt-dlp[default]==2026.10.26"
+    ],
+    "env": {
+      "YTDLP_IGNORE_CONFIG": "1",
+      "YTDLP_ALLOW_PRIVATE_URLS": "false",
+      "YTDLP_DOWNLOADS_DIR": "${STATE_DIR}/downloads"
+    },
+    "display_name": "YouTube",
+    "description": "Search and inspect YouTube videos.",
+    "icon": "youtube"
+  },
+  "finance": {
+    "id": "finance",
+    "repository": "https://github.com/wshobson/maverick-mcp.git",
+    "commit": "da70d074dcdac5fb21e3b2e6383cfebf391f28b5",
+    "recipe": "python-uv",
+    "extras": [
+      "backtesting",
+      "research"
+    ],
+    "transport": "http",
+    "command": [
+      "maverick-mcp",
+      "--transport",
+      "http",
+      "--host",
+      "0.0.0.0",
+      "--port",
+      "${MCP_PORT}"
+    ],
+    "env": {
+      "DATABASE_URL": "sqlite:///${STATE_DIR}/maverick.db",
+      "CACHE_SQLITE_PATH": "${STATE_DIR}/maverick_cache.db"
+    },
+    "display_name": "Finance",
+    "description": "Market data, financial research and backtesting.",
+    "icon": "finance"
+  }
+}

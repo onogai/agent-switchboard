@@ -1,0 +1,91 @@
+name: Manager frontend CI
+on:
+  push:
+    branches: [main, feat/public-release, feat/ui-consistency-audit]
+    paths:
+      - 'admin_ui/**'
+      - 'infrastructure_admin/**'
+      - '.github/workflows/frontend-ci.yml'
+  pull_request:
+    paths:
+      - 'admin_ui/**'
+      - 'infrastructure_admin/**'
+      - '.github/workflows/frontend-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: switchboard-frontend-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    timeout-minutes: 15
+    # No Docker, private credentials, or home runner needed.
+    # Pin a Playwright-supported runner rather than following ubuntu-latest OS rollouts.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: admin_ui/package-lock.json
+      - name: Manager UI tests and build
+        working-directory: admin_ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run test:matrix
+          npm run build
+      - name: MCP Host browser smoke (desktop and narrow)
+        working-directory: admin_ui
+        run: |
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps chromium
+          node scripts/host-ui-smoke.mjs
+      - name: Activity browser smoke (desktop and narrow)
+        working-directory: admin_ui
+        run: node scripts/activity-ui-smoke.mjs
+      - name: Checkout pinned Tasks UI
+        uses: actions/checkout@v4
+        with:
+          repository: onogai/agent-switchboard-tasks
+          ref: 7f29ebdc10ffb22350bdec676be7e5f7ed567736
+          path: appearance-fixtures/tasks
+          persist-credentials: false
+      - name: Checkout pinned Telegram UI
+        uses: actions/checkout@v4
+        with:
+          repository: onogai/agent-switchboard-telegram
+          ref: bba0a5ce1baee7370bb3dcd6e927408fa46fc389
+          path: appearance-fixtures/telegram
+          persist-credentials: false
+      - name: Targeted Tasks frontend tests
+        working-directory: appearance-fixtures/tasks
+        run: |
+          npm ci --include=dev --no-audit --no-fund
+          npm run check
+          npm run build
+          node --check ui/app.js
+          node --test dist/tests/usage-ui.test.js
+      - name: Appearance browser smoke (Chromium and WebKit)
+        working-directory: admin_ui
+        run: |
+          npx playwright install --with-deps webkit
+          node scripts/appearance-ui-smoke.mjs
+      - name: Upload fixture screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: appearance-fixture-screenshots
+          path: admin_ui/appearance-screenshots/
+          if-no-files-found: ignore
+      - name: Upload Activity fixture screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: activity-fixture-screenshots
+          path: admin_ui/activity-screenshots/
+          if-no-files-found: ignore

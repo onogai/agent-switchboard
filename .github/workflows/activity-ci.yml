@@ -1,0 +1,29 @@
+name: Activity benchmark
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Representative 100k observations benchmark (actual recorder)
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m tests.benchmark_activity_reads | tee activity-benchmark.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: activity-benchmark
+          path: activity-benchmark.json
+          if-no-files-found: ignore
