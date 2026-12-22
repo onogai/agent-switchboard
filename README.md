@@ -8,6 +8,10 @@ Automate monitoring, data collection and notifications with little or no LLM tok
 
 Self-hosted. Modular. Under your control.
 
+## Architecture overview
+
+![Switchboard MCP Gateway and modular add-ons](Overview.png)
+
 ## What you can do
 
 - Connect MCP servers through one gateway, manage their tool contracts and control which tools each agent can use.
