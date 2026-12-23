@@ -38,8 +38,8 @@ Switchboard was built and extensively used with ChatGPT. Other compatible agent 
 | [Amazon](https://github.com/onogai/agent-switchboard-amazon) | Product search, prices and offers. | [omkarcloud/amazon-scraper](https://github.com/omkarcloud/amazon-scraper) |
 | [RSS](https://github.com/onogai/agent-switchboard-rss) | News aggregation and article retrieval. | [google-rss-mcp](https://github.com/ccw7463/google-rss-mcp) (reference) |
 | [Wallapop](https://github.com/onogai/agent-switchboard-wallapop) | Marketplace search and listing management. | [figurophobia/wallapop-mcp](https://github.com/figurophobia/wallapop-mcp) |
-| [Chollometro](https://github.com/onogai/agent-switchboard-chollometro) | Deal discovery and monitoring. | [gek0v/chollometro-cli](https://github.com/gek0v/chollometro-cli) (reference) |
-| [iPasen](https://github.com/onogai/agent-switchboard-ipasen) | School information and family administration. | [boraita/ipasen_mcp](https://github.com/boraita/ipasen_mcp) |
+| [Chollometro](https://github.com/onogai/agent-switchboard-chollometro) | Deal discovery and monitoring in Spain. | [gek0v/chollometro-cli](https://github.com/gek0v/chollometro-cli) (reference) |
+| [iPasen](https://github.com/onogai/agent-switchboard-ipasen) | School information and family administration in Andalusia, Spain. | [boraita/ipasen_mcp](https://github.com/boraita/ipasen_mcp) |
 
 ## Get started
 
