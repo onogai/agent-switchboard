@@ -41,11 +41,36 @@ Switchboard was built and extensively used with ChatGPT. Other compatible agent 
 | [Chollometro](https://github.com/onogai/agent-switchboard-chollometro) | Deal discovery and monitoring in Spain. | [gek0v/chollometro-cli](https://github.com/gek0v/chollometro-cli) (reference) |
 | [iPasen](https://github.com/onogai/agent-switchboard-ipasen) | School information and family administration in Andalusia, Spain. | [boraita/ipasen_mcp](https://github.com/boraita/ipasen_mcp) |
 
-## Get started
+## Installation
 
-Switchboard runs on Linux with Docker. Core and its web-based Manager can be installed without a cloud account, public address or OAuth. Add-ons and remote access are optional.
+**Requirements:** Linux host or VM with Docker Engine and Docker Compose v2, Git and Python 3.10+. Run as a non-root user with Docker access.
 
-See the [installation guide](INSTALL.md) to install Switchboard, connect your first agent and add the tools you need.
+### Install Switchboard
+
+```bash
+git clone --recurse-submodules https://github.com/onogai/agent-switchboard.git
+cd agent-switchboard
+./switchboard install
+```
+
+Open [Switchboard Manager](http://localhost:18770/admin/) on the Docker host to configure MCP servers, access profiles and tool permissions.
+
+### Connect your agents
+
+- **Local access:** private MCP endpoints with bearer authentication. No cloud account, public IP address, domain or OAuth required.
+- **Remote access:** public HTTPS endpoint using a tunnel (e.g. Cloudflare Tunnel) or a reverse proxy, with Google OAuth authentication for ChatGPT and other remote MCP clients.
+
+### Install add-ons
+
+Add-ons are optional and can be installed independently. For example, to enable persistent knowledge:
+
+```bash
+./switchboard addon install https://github.com/onogai/agent-switchboard-knowledge.git
+```
+
+Discover and approve the new tools in Switchboard Manager.
+
+See the [installation guide](INSTALL.md) for detailed setup, security, connectivity and maintenance instructions.
 
 ## License
 
