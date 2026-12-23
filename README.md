@@ -22,6 +22,27 @@ Self-hosted. Modular. Under your control.
 
 Switchboard was built and extensively used with ChatGPT. Other compatible agent environments can use the same gateway via MCP.
 
+## Platform add-ons
+
+| Add-on | Description |
+| --- | --- |
+| [Knowledge](https://github.com/onogai/agent-switchboard-knowledge) | Persistent knowledge and semantic search, powered by [SilverBullet](https://github.com/silverbulletmd/silverbullet). |
+| [Tasks](https://github.com/onogai/agent-switchboard-tasks) | Scheduled and event-driven automation. |
+| [Telegram](https://github.com/onogai/agent-switchboard-telegram) | Messaging, notifications and human approvals. |
+
+## Pre-packaged MCP servers
+
+Ready-to-install MCP servers maintained or packaged by the Switchboard authors.
+
+| MCP server | Description |
+| --- | --- |
+| [YouTube](https://github.com/onogai/yt-dlp-mcp) | Video search, metadata and transcripts. |
+| [Amazon](https://github.com/onogai/agent-switchboard-amazon) | Product search, prices and offers. |
+| [RSS](https://github.com/onogai/agent-switchboard-rss) | News aggregation and article retrieval. |
+| [Wallapop](https://github.com/onogai/agent-switchboard-wallapop) | Marketplace search and listing management. |
+| [Chollometro](https://github.com/onogai/agent-switchboard-chollometro) | Deal discovery and monitoring. |
+| [iPasen](https://github.com/onogai/agent-switchboard-ipasen) | School information and family administration. |
+
 ## Get started
 
 Switchboard runs on Linux with Docker. Core and its web-based Manager can be installed without a cloud account, public address or OAuth. Add-ons and remote access are optional.
