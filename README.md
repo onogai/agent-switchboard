@@ -8,6 +8,10 @@ Automate monitoring, data collection and notifications with little or no LLM tok
 
 Self-hosted. Modular. Under your control.
 
+## Architecture overview
+
+![Switchboard MCP Gateway and modular add-ons](Overview.png)
+
 ## What you can do
 
 - Connect MCP servers through one gateway, manage their tool contracts and control which tools each agent can use.
@@ -17,6 +21,25 @@ Self-hosted. Modular. Under your control.
 - Extend your installation with independent add-ons and external MCP servers.
 
 Switchboard was built and extensively used with ChatGPT. Other compatible agent environments can use the same gateway via MCP.
+
+## Platform add-ons
+
+| Add-on | Description |
+| --- | --- |
+| [Knowledge](https://github.com/onogai/agent-switchboard-knowledge) | Persistent knowledge and semantic search, powered by [SilverBullet](https://github.com/silverbulletmd/silverbullet). |
+| [Tasks](https://github.com/onogai/agent-switchboard-tasks) | Scheduled and event-driven automation. |
+| [Telegram](https://github.com/onogai/agent-switchboard-telegram) | Messaging, notifications and human approvals. |
+
+## Pre-packaged MCP servers
+
+| MCP server | Description | Upstream / reference |
+| --- | --- | --- |
+| [YouTube](https://github.com/onogai/yt-dlp-mcp) | Video search, metadata and transcripts. | [kevinwatt/yt-dlp-mcp](https://github.com/kevinwatt/yt-dlp-mcp) |
+| [Amazon](https://github.com/onogai/agent-switchboard-amazon) | Product search, prices and offers. | [omkarcloud/amazon-scraper](https://github.com/omkarcloud/amazon-scraper) |
+| [RSS](https://github.com/onogai/agent-switchboard-rss) | News aggregation and article retrieval. | [google-rss-mcp](https://github.com/ccw7463/google-rss-mcp) (reference) |
+| [Wallapop](https://github.com/onogai/agent-switchboard-wallapop) | Marketplace search and listing management. | [figurophobia/wallapop-mcp](https://github.com/figurophobia/wallapop-mcp) |
+| [Chollometro](https://github.com/onogai/agent-switchboard-chollometro) | Deal discovery and monitoring in Spain. | [gek0v/chollometro-cli](https://github.com/gek0v/chollometro-cli) (reference) |
+| [iPasen](https://github.com/onogai/agent-switchboard-ipasen) | School information and family administration in Andalusia, Spain. | [boraita/ipasen_mcp](https://github.com/boraita/ipasen_mcp) |
 
 ## Get started
 
