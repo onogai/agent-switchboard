@@ -52,3 +52,35 @@ class ProtocolDebugTests(unittest.TestCase):
         with self.assertLogs("uvicorn.error", level="INFO") as logs:
             self.run_request(True)
         self.assertNotIn("PRIVATE_RESULT", "\n".join(logs.output))
+
+    def test_enable_during_open_stream(self):
+        enabled = False
+        sent = []
+
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        async def app(scope, recv, transmit):
+            nonlocal enabled
+            await transmit({"type": "http.response.start", "status": 200,
+                            "headers": [(b"content-type", b"text/event-stream")]})
+            enabled = True
+            await transmit({"type": "http.response.body", "more_body": True,
+                            "body": b": heartbeat\n\n"})
+            await transmit({"type": "http.response.body", "more_body": True,
+                            "body": b'data: {"method":"notifications/tools/list_changed"}\n\n'})
+            enabled = False
+            await transmit({"type": "http.response.body",
+                            "body": b'data: {"method":"notifications/resources/list_changed"}\n\n'})
+
+        scope = {"type": "http", "path": "/mcp/unattended/", "method": "GET"}
+        with self.assertLogs("uvicorn.error", level="INFO") as logs:
+            asyncio.run(ProtocolDebugMiddleware(app, lambda: enabled)(scope, receive, send))
+        output = "\n".join(logs.output)
+        self.assertIn("sse_observed", output)
+        self.assertIn("notifications/tools/list_changed", output)
+        self.assertNotIn("notifications/resources/list_changed", output)
+        self.assertEqual(len(sent), 4)
