@@ -19,6 +19,10 @@ from .secret_store import load_oauth
 from .contracts import _json
 
 PROFILES = ("unattended", "interactive")
+GATEWAY_SETTINGS_SCHEMA = """CREATE TABLE gateway_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    protocol_debug_enabled INTEGER NOT NULL CHECK(protocol_debug_enabled IN (0,1))
+)"""
 
 
 def create_database(path):
@@ -142,6 +146,7 @@ class RegistryStorage:
                 );
             """)
             db.execute(HOST_DEPLOYMENTS_SCHEMA)
+            db.execute(GATEWAY_SETTINGS_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT INTO profiles(id,label,enabled) "
                        "VALUES('interactive','Interactive',1)")
@@ -172,8 +177,10 @@ class RegistryStorage:
         if calls and tools == old_tools and sources == old_sources:
             return "legacy"
         if not calls and tools == old_tools | {"present"} and sources == old_sources | {"trusted"}:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='host_deployments'").fetchone():
+                return "pre-host"
             return ("current" if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
-                                            "AND name='host_deployments'").fetchone() else "pre-host")
+                                            "AND name='gateway_settings'").fetchone() else "pre-settings")
         raise RegistryError("Unsupported Gateway registry schema; inspect retained state")
 
     def _validate_db(self, db, *, legacy=False, pre_host=False):
@@ -196,6 +203,8 @@ class RegistryStorage:
         elif not pre_host:
             db.execute("SELECT source_id,port,http_path,gate_closed,generation,operation_id,candidate_version,"
                        "committed_generation,committed_version,committed_operation,saved_enabled FROM host_deployments LIMIT 0")
+        if self._schema_state(db) == "current":
+            db.execute("SELECT id,protocol_debug_enabled FROM gateway_settings LIMIT 0")
         system = db.execute("SELECT kind,auth_type,auth_secret FROM sources "
                             "WHERE id='switchboard'").fetchone()
         if system is None or tuple(system) != ("control", "none", None):
@@ -256,7 +265,7 @@ class RegistryStorage:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             state = self._schema_state(db)
-            if state not in ("legacy", "pre-host"):
+            if state not in ("legacy", "pre-host", "pre-settings"):
                 raise RegistryError("Registry schema changed during upgrade")
             self._validate_db(db, legacy=state == "legacy", pre_host=state == "pre-host")
             if state == "legacy":
@@ -270,6 +279,8 @@ class RegistryStorage:
             # extension table; do not overwrite any existing deployment data.
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='host_deployments'").fetchone():
                 db.execute(HOST_DEPLOYMENTS_SCHEMA)
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gateway_settings'").fetchone():
+                db.execute(GATEWAY_SETTINGS_SCHEMA)
             self._validate_db(db)
         self.validate()
 

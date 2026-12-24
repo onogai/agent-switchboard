@@ -29,6 +29,15 @@ async def set_oauth(request):
         data, actor=request.session["session_id"]))
 
 
+async def gateway_settings(request):
+    return _response(await asyncio.to_thread(request.app.state.registry.gateway_settings))
+
+
+async def set_gateway_settings(request):
+    return await _mutation(request, lambda data: request.app.state.registry.set_gateway_settings(
+        data, actor=request.session["session_id"]))
+
+
 async def profiles(request):
     return _response({"profiles": await asyncio.to_thread(request.app.state.registry.profiles)})
 

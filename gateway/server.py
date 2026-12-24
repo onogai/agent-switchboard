@@ -2,6 +2,7 @@
 
 import asyncio
 import signal
+import time
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 
 import uvicorn
@@ -18,6 +19,7 @@ from gateway.profile_dispatch import ProfileDispatcher
 from gateway.ingress import IngressMiddleware
 from gateway.private_mcp import build_private_app
 from gateway.public_profile_gate import PublicProfileGate
+from gateway.protocol_debug import ProtocolDebugMiddleware
 
 from gateway.app import (
     interactive_auth,
@@ -104,6 +106,24 @@ app = Starlette(
 )
 
 
+# Short cache avoids a database read for every streaming chunk.
+_debug_checked = float("-inf")
+_debug_enabled = False
+
+
+def protocol_debug_enabled():
+    global _debug_checked, _debug_enabled
+    now = time.monotonic()
+    if now - _debug_checked >= 1:
+        _debug_checked = now
+        try:
+            _debug_enabled = registry.gateway_settings()["protocol_debug_enabled"]
+        except Exception:
+            _debug_enabled = False
+    return _debug_enabled
+
+
+app.add_middleware(ProtocolDebugMiddleware, enabled=protocol_debug_enabled)
 app.add_middleware(PublicProfileGate, registry=registry)
 app.add_middleware(IngressMiddleware, path=registry.path)
 private_app = build_private_app(registry)
