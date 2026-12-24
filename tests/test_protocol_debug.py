@@ -1,0 +1,54 @@
+import asyncio
+import json
+import unittest
+
+from gateway.protocol_debug import ProtocolDebugMiddleware
+
+
+class ProtocolDebugTests(unittest.TestCase):
+    def run_request(self, enabled, streaming=False):
+        request = {"type": "http.request", "body": json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"secret": "PRIVATE_PAYLOAD"}
+        }).encode()}
+        response = {"type": "http.response.start", "status": 200,
+                    "headers": [(b"content-type", b"text/event-stream" if streaming else b"application/json")]}
+        body = {"type": "http.response.body", "body":
+                b'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n'
+                if streaming else b'{"result":{"secret":"PRIVATE_RESULT"}}'}
+        sent = []
+
+        async def receive():
+            return request
+
+        async def send(message):
+            sent.append(message)
+
+        async def app(scope, recv, transmit):
+            self.assertEqual(await recv(), request)
+            await transmit(response)
+            await transmit(body)
+
+        scope = {"type": "http", "path": "/mcp/unattended/", "method": "POST",
+                 "headers": [(b"authorization", b"PRIVATE_TOKEN"),
+                             (b"mcp-session-id", b"PRIVATE_SESSION")]}
+        asyncio.run(ProtocolDebugMiddleware(app, lambda: enabled)(scope, receive, send))
+        self.assertEqual(sent, [response, body])
+
+    def test_disabled(self):
+        with self.assertNoLogs("uvicorn.error", level="INFO"):
+            self.run_request(False)
+
+    def test_enabled_and_redacted(self):
+        with self.assertLogs("uvicorn.error", level="INFO") as logs:
+            self.run_request(True, streaming=True)
+        output = "\n".join(logs.output)
+        self.assertIn("tools/call", output)
+        self.assertIn("notifications/tools/list_changed", output)
+        self.assertIn("sse_end", output)
+        self.assertNotIn("PRIVATE_", output)
+
+    def test_json_result_not_logged(self):
+        with self.assertLogs("uvicorn.error", level="INFO") as logs:
+            self.run_request(True)
+        self.assertNotIn("PRIVATE_RESULT", "\n".join(logs.output))
