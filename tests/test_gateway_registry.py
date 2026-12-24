@@ -28,6 +28,26 @@ class RegistryTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.temp.cleanup)
         self.registry = Registry.provision(Path(self.temp.name) / "gateway.sqlite3", private_unattended=False)
 
+    async def test_gateway_settings_persistence_and_upgrade(self):
+        from contextlib import closing
+        r = self.registry
+        self.assertEqual({"protocol_debug_enabled": False}, r.gateway_settings())
+        with closing(r._connect()) as db, db:
+            db.execute("DROP TABLE gateway_settings")
+        self.assertTrue(r.upgrade_required())
+        r.upgrade()
+        self.assertFalse(r.upgrade_required())
+        self.assertEqual({"protocol_debug_enabled": False}, r.gateway_settings())
+        other = Registry(r.path)
+        r.set_gateway_settings({"protocol_debug_enabled": True})
+        self.assertTrue(other.gateway_settings()["protocol_debug_enabled"])
+        for invalid in ({}, {"protocol_debug_enabled": 1},
+                        {"protocol_debug_enabled": True, "extra": False}):
+            with self.assertRaises(RegistryError):
+                r.set_gateway_settings(invalid)
+        other.set_gateway_settings({"protocol_debug_enabled": False})
+        self.assertFalse(r.gateway_settings()["protocol_debug_enabled"])
+
     async def test_authoritative_discovery_requires_all_sdk_pages(self):
         upstream = FastMCP("paginated fixture", list_page_size=1)
 
