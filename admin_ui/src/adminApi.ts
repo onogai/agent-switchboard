@@ -245,6 +245,9 @@ export const adminApi = {
   ingressPolicy: () => request<IngressSettings>('/security/ingress'),
   setIngressPolicy: (value: IngressPolicy) =>
     mutate<IngressSettings>('/security/ingress', 'PUT', value),
+  gatewaySettings: () => request<{ protocol_debug_enabled: boolean }>('/gateway/settings'),
+  setGatewaySettings: (value: { protocol_debug_enabled: boolean }) =>
+    mutate<{ protocol_debug_enabled: boolean }>('/gateway/settings', 'PUT', value),
   oauthSettings: () => request<OAuthSettings>('/gateway/oauth'),
   setOAuth: (value: OAuthInput) => mutate<OAuthSettings>('/gateway/oauth', 'PUT', value),
   profiles: () => request<{ profiles: GatewayProfile[] }>('/gateway/profiles'),

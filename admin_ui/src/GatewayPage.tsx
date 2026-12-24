@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, Menu, MenuItem, Paper, Stack, Typography } from '@mui/material'
-import { AddRounded, ExpandMoreRounded, HistoryRounded, ShieldOutlined } from '@mui/icons-material'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, FormControlLabel, Switch, Menu, MenuItem, Paper, Stack, Typography } from '@mui/material'
+import { AddRounded, ExpandMoreRounded, HistoryRounded, SettingsOutlined, ShieldOutlined } from '@mui/icons-material'
 import { tx } from './i18n'
 import { adminApi, type AuditEvent, type GatewaySource, type GatewayTool } from './adminApi'
 import { GatewayToolMatrix } from './GatewayToolMatrix'
@@ -55,6 +55,12 @@ export function GatewayPage() {
   const initialAccess: MatrixAccess = initialFilter === 'review' ? 'review' :
     initialFilter === 'ungranted' ? 'ungranted' : 'all'
   const [manageAnchor, setManageAnchor] = useState<HTMLElement | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const settings = useQuery({ queryKey: ['gateway-settings'], queryFn: adminApi.gatewaySettings, enabled: settingsOpen })
+  const saveSettings = useMutation({
+    mutationFn: adminApi.setGatewaySettings,
+    onSuccess: value => client.setQueryData(['gateway-settings'], value),
+  })
   const [profilesOpen, setProfilesOpen] = useState(params.get('section') === 'profiles')
   const [historyOpen, setHistoryOpen] = useState(params.get('section') === 'audit')
   const [activityScope, setActivityScope] = useState<ActivityScope | null>(null)
@@ -185,6 +191,10 @@ export function GatewayPage() {
         <Box><Typography variant="body2" fontWeight={600}>{tx('Access profiles')}</Typography>
           <Typography variant="caption" color="text.secondary">{tx('Manage agent access profiles')}</Typography></Box>
       </MenuItem>
+      <MenuItem onClick={() => { setManageAnchor(null); saveSettings.reset(); setSettingsOpen(true) }}>
+        <SettingsOutlined fontSize="small" color="action" sx={{ mr: 1.5 }} />
+        <Typography variant="body2" fontWeight={600}>{tx('Settings')}</Typography>
+      </MenuItem>
       <MenuItem onClick={() => { setManageAnchor(null); openHistory() }}>
         <HistoryRounded fontSize="small" color="action" sx={{ mr: 1.5 }} />
         <Box><Typography variant="body2" fontWeight={600}>{tx('Change history')}</Typography>
@@ -219,6 +229,23 @@ export function GatewayPage() {
           onEdit={openSource} onToggle={toggleSource} onDelete={deleteSource}
           onRefreshTools={refreshSourceTools} />}
     {activityScope && <ActivityDialog scope={activityScope} onClose={() => setActivityScope(null)} />}
+    <Dialog open={settingsOpen} onClose={() => setSettingsOpen(false)} fullWidth maxWidth="xs">
+      <DialogTitle>{tx('Gateway settings')}</DialogTitle>
+      <DialogContent dividers>
+        {settings.isLoading ? <Loading /> : settings.error ? <ErrorNotice error={settings.error} /> :
+          <Stack spacing={1}>
+            <FormControlLabel label={tx('MCP protocol debug')} control={<Switch
+              checked={settings.data?.protocol_debug_enabled === true}
+              disabled={!settings.data || saveSettings.isPending}
+              onChange={(_, checked) => saveSettings.mutate({ protocol_debug_enabled: checked })} />} />
+            <Typography variant="body2" color="text.secondary">
+              {tx('Log public MCP protocol metadata to Gateway logs. Changes apply without restart. Disable after troubleshooting.')}
+            </Typography>
+            {saveSettings.error && <ErrorNotice error={saveSettings.error} />}
+          </Stack>}
+      </DialogContent>
+      <DialogActions><Button onClick={() => setSettingsOpen(false)}>{tx('Close')}</Button></DialogActions>
+    </Dialog>
     <Dialog open={profilesOpen} onClose={() => setProfilesOpen(false)} fullWidth maxWidth="md">
       <DialogTitle>{tx('Access profiles')}</DialogTitle>
       <DialogContent dividers><GatewayProfilesPanel onChanged={refreshData} /></DialogContent>
