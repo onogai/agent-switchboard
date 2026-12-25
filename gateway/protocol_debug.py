@@ -8,7 +8,16 @@ import uuid
 
 log = logging.getLogger("uvicorn.error")
 _LIMIT = 65536
-_METHOD = re.compile(r"^(?:initialize|ping|(?:tools|resources|prompts|logging|sampling|elicitation|roots|completion|tasks)/[a-zA-Z_]+|notifications/[a-zA-Z_/]+)$")
+_METHODS = frozenset("""
+initialize ping tools/list tools/call resources/list resources/read
+resources/templates/list resources/subscribe resources/unsubscribe prompts/list
+prompts/get logging/setLevel sampling/createMessage elicitation/create roots/list
+completion/complete tasks/get tasks/list tasks/result tasks/cancel
+notifications/initialized notifications/cancelled notifications/progress
+notifications/message notifications/tools/list_changed notifications/resources/list_changed
+notifications/resources/updated notifications/prompts/list_changed
+notifications/roots/list_changed notifications/tasks/status
+""".split())
 
 
 def _header(headers, name):
@@ -64,9 +73,13 @@ class ProtocolDebugMiddleware:
                     continue
                 rpc = item.get("method")
                 if isinstance(rpc, str):
-                    safe = rpc if _METHOD.fullmatch(rpc) and len(rpc) <= 80 else "other"
+                    safe = rpc if rpc in _METHODS else "other"
                     emit("notification" if "id" not in item else "rpc",
                          direction=direction, method=safe)
+                if direction == "in" and rpc == "initialize":
+                    params = item.get("params")
+                    version = params.get("protocolVersion") if isinstance(params, dict) else None
+                    emit("initialize_request", version=version if isinstance(version, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", version) else "other")
                 result = item.get("result")
                 if direction == "out" and isinstance(result, dict):
                     caps = result.get("capabilities")
@@ -74,7 +87,7 @@ class ProtocolDebugMiddleware:
                     if isinstance(caps, dict) and isinstance(version, str):
                         tools = caps.get("tools")
                         emit("initialize_response",
-                             version=version if re.fullmatch(r"\d{4}-\d{2}-\d{2}", version) else "other",
+                             version=version if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", version) else "other",
                              list_changed=isinstance(tools, dict) and tools.get("listChanged") is True)
 
         def append(buf, data):

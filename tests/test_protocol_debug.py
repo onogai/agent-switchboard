@@ -6,9 +6,9 @@ from gateway.protocol_debug import ProtocolDebugMiddleware
 
 
 class ProtocolDebugTests(unittest.TestCase):
-    def run_request(self, enabled, streaming=False):
+    def run_request(self, enabled, streaming=False, rpc="tools/call"):
         request = {"type": "http.request", "body": json.dumps({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "jsonrpc": "2.0", "id": 1, "method": rpc,
             "params": {"secret": "PRIVATE_PAYLOAD"}
         }).encode()}
         response = {"type": "http.response.start", "status": 200,
@@ -47,6 +47,13 @@ class ProtocolDebugTests(unittest.TestCase):
         self.assertIn("notifications/tools/list_changed", output)
         self.assertIn("sse_end", output)
         self.assertNotIn("PRIVATE_", output)
+
+    def test_unknown_method_not_logged(self):
+        with self.assertLogs("uvicorn.error", level="INFO") as logs:
+            self.run_request(True, rpc="tools/PRIVATE_SECRET")
+        output = "\n".join(logs.output)
+        self.assertIn("method=other", output)
+        self.assertNotIn("PRIVATE_SECRET", output)
 
     def test_json_result_not_logged(self):
         with self.assertLogs("uvicorn.error", level="INFO") as logs:
