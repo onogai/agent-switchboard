@@ -66,6 +66,20 @@ Ask the agent to call `switchboard_status`. Verify that the expected tool is ava
 
 For other profiles use `/mcp/unattended/` or `/mcp/profiles/PROFILE_ID/` with the corresponding Google callback URI (append `auth/callback` to the resource URL) and Public OAuth enabled.
 
+### Troubleshoot public MCP connections
+
+In Manager → **Gateway → Manage → Settings**, enable **MCP protocol debug** temporarily. Changes apply without restarting Core. The setting is off by default and persists across restarts.
+
+Find the Core container with `docker ps`, then follow its logs (replace the container name if needed):
+
+```bash
+docker logs --since 5m -f agent-switchboard-mcp-1 2>&1 | grep --line-buffered mcp_debug
+```
+
+Diagnostics include HTTP status, duration, known RPC methods, response outcomes, hashed session identifiers and observed SSE events. Unknown RPC methods are reported as `other`. Credentials, tool arguments and results are not logged by this middleware. Inspection is bounded and best-effort; oversized or partially observed messages may be omitted. Private MCP traffic is excluded.
+
+Disable debugging after troubleshooting and treat diagnostic logs as private operational metadata.
+
 ## 4. Install optional add-ons
 
 Add-ons are installed separately from trusted Git repositories. They may have their own prerequisites, credentials and activation steps. Review the add-on README and select a compatible revision before installation. Examples:

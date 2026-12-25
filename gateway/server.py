@@ -2,7 +2,6 @@
 
 import asyncio
 import signal
-import time
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 
 import uvicorn
@@ -55,9 +54,12 @@ async def lifespan(_app):
             await stack.enter_async_context(interactive_app.lifespan(interactive_app))
             await stack.enter_async_context(unattended_app.lifespan(unattended_app))
             await profile_dispatch.startup()
+        debug_task = asyncio.create_task(refresh_protocol_debug())
         try:
             yield
         finally:
+            debug_task.cancel()
+            await asyncio.gather(debug_task, return_exceptions=True)
             if oauth is not None:
                 await profile_dispatch.shutdown()
             refresh_task.cancel()
@@ -106,20 +108,25 @@ app = Starlette(
 )
 
 
-# Short cache avoids a database read for every streaming chunk.
-_debug_checked = float("-inf")
+# Keep database I/O outside the MCP request and streaming paths.
 _debug_enabled = False
 
 
+async def refresh_protocol_debug():
+    global _debug_enabled
+    try:
+        while True:
+            try:
+                settings = await asyncio.to_thread(registry.gateway_settings)
+                _debug_enabled = settings["protocol_debug_enabled"]
+            except Exception:
+                _debug_enabled = False
+            await asyncio.sleep(1)
+    finally:
+        _debug_enabled = False
+
+
 def protocol_debug_enabled():
-    global _debug_checked, _debug_enabled
-    now = time.monotonic()
-    if now - _debug_checked >= 1:
-        _debug_checked = now
-        try:
-            _debug_enabled = registry.gateway_settings()["protocol_debug_enabled"]
-        except Exception:
-            _debug_enabled = False
     return _debug_enabled
 
 
