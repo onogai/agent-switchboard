@@ -74,12 +74,21 @@ class ProtocolDebugMiddleware:
                 rpc = item.get("method")
                 if isinstance(rpc, str):
                     safe = rpc if rpc in _METHODS else "other"
+                    if safe == "other" and re.fullmatch(r"[a-zA-Z0-9_./-]{1,80}", rpc):
+                        safe = rpc
                     emit("notification" if "id" not in item else "rpc",
                          direction=direction, method=safe)
                 if direction == "in" and rpc == "initialize":
                     params = item.get("params")
                     version = params.get("protocolVersion") if isinstance(params, dict) else None
                     emit("initialize_request", version=version if isinstance(version, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", version) else "other")
+                if direction == "out" and "id" in item and rpc is None:
+                    error = item.get("error")
+                    if isinstance(error, dict):
+                        code = error.get("code")
+                        emit("rpc_response", outcome="error", code=code if type(code) is int and -2147483648 <= code <= 2147483647 else "other")
+                    elif "result" in item:
+                        emit("rpc_response", outcome="result")
                 result = item.get("result")
                 if direction == "out" and isinstance(result, dict):
                     caps = result.get("capabilities")

@@ -50,10 +50,15 @@ class ProtocolDebugTests(unittest.TestCase):
 
     def test_unknown_method_not_logged(self):
         with self.assertLogs("uvicorn.error", level="INFO") as logs:
-            self.run_request(True, rpc="tools/PRIVATE_SECRET")
+            self.run_request(True, rpc="tools/PRIVATE SECRET\n")
         output = "\n".join(logs.output)
         self.assertIn("method=other", output)
         self.assertNotIn("PRIVATE_SECRET", output)
+
+    def test_unknown_safe_method_logged(self):
+        with self.assertLogs("uvicorn.error", level="INFO") as logs:
+            self.run_request(True, rpc="custom/probe")
+        self.assertIn("method=custom/probe", "\n".join(logs.output))
 
     def test_json_result_not_logged(self):
         with self.assertLogs("uvicorn.error", level="INFO") as logs:
