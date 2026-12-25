@@ -89,8 +89,10 @@ async function fixtures(page, requests, options={}) {
       return route.fulfill({contentType:'text/html',body:readFileSync(telegram,'utf8')})
     }
     const asset=path||'index.html'
-    assert.ok(['index.html','app.js','style.css'].includes(asset),asset)
-    return route.fulfill({contentType:{'index.html':'text/html','app.js':'text/javascript','style.css':'text/css'}[asset],body:readFileSync(resolve(tasks,asset),'utf8')})
+    const scripts=['api.js','app.js','components.js','jobs.js','llm-config.js','tasks.js','usage-helpers.js','usage.js']
+    assert.ok(['index.html','style.css',...scripts].includes(asset),asset)
+    const contentType=scripts.includes(asset)?'text/javascript':asset==='style.css'?'text/css':'text/html'
+    return route.fulfill({contentType,body:readFileSync(resolve(tasks,asset),'utf8')})
   })
 }
 async function choose(page,mode) {
@@ -155,17 +157,19 @@ try {
         const frame=await frameFor(page,'Tasks')
         await checkTheme(page,'light');await checkTheme(frame,'light',true)
         await frame.getByRole('button',{name:'Usage',exact:true}).click()
+        await frame.getByRole('heading',{name:'Daily economics'}).waitFor()
+        await frame.getByRole('button',{name:'Provider quotas',exact:true}).click()
         await frame.getByRole('heading',{name:'Current account quota'}).waitFor()
         await frame.locator('label').filter({hasText:'Period'}).locator('select').selectOption('1h')
         await frame.getByRole('heading',{name:'Current account quota'}).waitFor()
-        await frame.locator('label').filter({hasText:'Runner / account'}).locator('select').selectOption('a')
-        await frame.getByRole('heading',{name:'Current account quota'}).waitFor()
         await frame.getByRole('button',{name:'Tokens',exact:true}).click()
         await frame.locator('.usage-chart').waitFor()
+        await frame.locator('label').filter({hasText:'Chart'}).locator('select').selectOption('output')
+        await frame.getByRole('img',{name:'Output tokens',exact:true}).waitFor()
         await capture(page,engine,width,'tasks','light')
         await sameFrame(page,frame,'dark',requests)
         assert.equal(await frame.locator('label').filter({hasText:'Period'}).locator('select').inputValue(),'1h')
-        assert.equal(await frame.locator('label').filter({hasText:'Runner / account'}).locator('select').inputValue(),'a')
+        assert.equal(await frame.locator('label').filter({hasText:'Chart'}).locator('select').inputValue(),'output')
         assert.equal(await frame.locator('.usage-tabs [aria-current]').textContent(),'Tokens')
         await capture(page,engine,width,'tasks','dark')
         await page.getByRole('tab',{name:'Telegram',exact:true}).click()

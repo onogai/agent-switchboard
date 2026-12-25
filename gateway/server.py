@@ -2,6 +2,7 @@
 
 import asyncio
 import signal
+import time
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 
 import uvicorn
@@ -18,6 +19,7 @@ from gateway.profile_dispatch import ProfileDispatcher
 from gateway.ingress import IngressMiddleware
 from gateway.private_mcp import build_private_app
 from gateway.public_profile_gate import PublicProfileGate
+from gateway.protocol_debug import ProtocolDebugMiddleware
 
 from gateway.app import (
     interactive_auth,
@@ -104,6 +106,33 @@ app = Starlette(
 )
 
 
+# Refresh lazily, at most once per second while MCP traffic is active.
+_debug_enabled = False
+_debug_checked = float("-inf")
+_debug_lock = asyncio.Lock()
+
+
+async def refresh_protocol_debug():
+    global _debug_enabled, _debug_checked
+    if time.monotonic() - _debug_checked < 1:
+        return
+    async with _debug_lock:
+        if time.monotonic() - _debug_checked < 1:
+            return
+        try:
+            settings = await asyncio.to_thread(registry.gateway_settings)
+            _debug_enabled = settings["protocol_debug_enabled"]
+        except Exception:
+            _debug_enabled = False
+        finally:
+            _debug_checked = time.monotonic()
+
+
+def protocol_debug_enabled():
+    return _debug_enabled
+
+
+app.add_middleware(ProtocolDebugMiddleware, enabled=protocol_debug_enabled, refresh=refresh_protocol_debug)
 app.add_middleware(PublicProfileGate, registry=registry)
 app.add_middleware(IngressMiddleware, path=registry.path)
 private_app = build_private_app(registry)

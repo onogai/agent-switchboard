@@ -52,7 +52,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: onogai/agent-switchboard-tasks
-          ref: 7f29ebdc10ffb22350bdec676be7e5f7ed567736
+          ref: 29a7cc759f90cde832afa5c383a8dd71070d9de6
           path: appearance-fixtures/tasks
           persist-credentials: false
       - name: Checkout pinned Telegram UI

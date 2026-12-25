@@ -116,6 +116,25 @@ class Registry:
             audit(db, "manager", "ingress_policy", "core", before, value)
         return {"policy": value, "configured": True}
 
+    def gateway_settings(self):
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT protocol_debug_enabled FROM gateway_settings WHERE id=1").fetchone()
+        return {"protocol_debug_enabled": bool(row[0]) if row else False}
+
+    def set_gateway_settings(self, value, *, actor="admin"):
+        if (not isinstance(value, dict) or set(value) != {"protocol_debug_enabled"}
+                or type(value["protocol_debug_enabled"]) is not bool):
+            raise RegistryError("Expected boolean protocol_debug_enabled")
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT protocol_debug_enabled FROM gateway_settings WHERE id=1").fetchone()
+            before = {"protocol_debug_enabled": bool(row[0]) if row else False}
+            db.execute("INSERT INTO gateway_settings(id,protocol_debug_enabled) VALUES(1,?) "
+                       "ON CONFLICT(id) DO UPDATE SET protocol_debug_enabled=excluded.protocol_debug_enabled",
+                       (int(value["protocol_debug_enabled"]),))
+            audit(db, actor, "gateway_settings", "core", before, value)
+        return value
+
     def profile_enabled(self, profile_id):
         if not isinstance(profile_id, str) or not PROFILE_ID.fullmatch(profile_id):
             return False

@@ -34,6 +34,7 @@ class AdminTests(unittest.IsolatedAsyncioTestCase):
                 {"id": "switchboard", "kind": "control", "bootstrap": 1})
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                self.assertEqual(401, (await client.get("/admin/api/gateway/settings")).status_code)
                 self.assertEqual(401, (await client.get("/admin/api/gateway/activity")).status_code)
                 self.assertEqual(401, (await client.get("/admin/api/gateway/activity/sources")).status_code)
                 self.assertEqual(401, (await client.get("/admin/api/gateway/sources")).status_code)
@@ -43,6 +44,17 @@ class AdminTests(unittest.IsolatedAsyncioTestCase):
                                           headers={"x-csrf-token": initial["csrf_token"]})
                 self.assertEqual(200, login.status_code)
                 csrf = login.json()["csrf_token"]
+                settings_url = "/admin/api/gateway/settings"
+                self.assertEqual({"protocol_debug_enabled": False},
+                                 (await client.get(settings_url)).json())
+                self.assertEqual(400, (await client.put(settings_url,
+                    json={"protocol_debug_enabled": True})).status_code)
+                self.assertEqual(400, (await client.put(settings_url,
+                    json={"protocol_debug_enabled": 1}, headers={"x-csrf-token": csrf})).status_code)
+                changed_settings = await client.put(settings_url,
+                    json={"protocol_debug_enabled": True}, headers={"x-csrf-token": csrf})
+                self.assertEqual(200, changed_settings.status_code, changed_settings.text)
+                self.assertTrue(Registry(config.gateway_db_path).gateway_settings()["protocol_debug_enabled"])
                 profile_url = "/admin/api/gateway/profiles/unattended"
                 with key_environment():
                     self.assertEqual(400, (await client.put(profile_url,

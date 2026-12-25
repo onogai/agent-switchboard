@@ -597,5 +597,8 @@
   "Appearance": "Apariencia",
   "Light": "Claro",
   "Dark": "Oscuro",
-  "System": "Sistema"
+  "System": "Sistema",
+  "Gateway settings": "Ajustes de la pasarela",
+  "MCP protocol debug": "Depuración del protocolo MCP",
+  "Log public MCP protocol metadata to Gateway logs. Changes apply without restart. Disable after troubleshooting.": "Registra metadatos del protocolo MCP público en los registros de la pasarela. Los cambios se aplican sin reiniciar. Desactívalo tras el diagnóstico."
 }

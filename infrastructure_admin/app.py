@@ -172,6 +172,8 @@ def _gateway_routes():
     base = BASE + "/api/gateway"
     guard = protected
     return [
+        Route(base + "/settings", guard(gateway_admin.gateway_settings)),
+        Route(base + "/settings", guard(gateway_admin.set_gateway_settings), methods=["PUT"]),
         Route(base + "/oauth", guard(gateway_admin.oauth_settings)),
         Route(base + "/oauth", guard(gateway_admin.set_oauth), methods=["PUT"]),
         Route(base + "/profiles", guard(gateway_admin.profiles)),

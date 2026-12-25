@@ -611,5 +611,8 @@
   "Appearance": "Оформлення",
   "Light": "Світла",
   "Dark": "Темна",
-  "System": "Системна"
+  "System": "Системна",
+  "Gateway settings": "Налаштування шлюзу",
+  "MCP protocol debug": "Діагностика протоколу MCP",
+  "Log public MCP protocol metadata to Gateway logs. Changes apply without restart. Disable after troubleshooting.": "Записує метадані публічного протоколу MCP у журнали шлюзу. Зміни діють без перезапуску. Вимкніть після діагностики."
 }
