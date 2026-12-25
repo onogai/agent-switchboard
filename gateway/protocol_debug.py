@@ -9,7 +9,7 @@ import uuid
 log = logging.getLogger("uvicorn.error")
 _LIMIT = 65536
 _METHODS = frozenset("""
-initialize ping tools/list tools/call resources/list resources/read
+initialize server/discover subscriptions/listen ping tools/list tools/call resources/list resources/read
 resources/templates/list resources/subscribe resources/unsubscribe prompts/list
 prompts/get logging/setLevel sampling/createMessage elicitation/create roots/list
 completion/complete tasks/get tasks/list tasks/result tasks/cancel
@@ -50,6 +50,8 @@ class ProtocolDebugMiddleware:
         incoming = bytearray()
         outgoing = bytearray()
         in_overflow = out_overflow = False
+        event_data = bytearray()
+        event_overflow = False
 
         def active():
             try:
@@ -74,8 +76,6 @@ class ProtocolDebugMiddleware:
                 rpc = item.get("method")
                 if isinstance(rpc, str):
                     safe = rpc if rpc in _METHODS else "other"
-                    if safe == "other" and re.fullmatch(r"[a-zA-Z0-9_./-]{1,80}", rpc):
-                        safe = rpc
                     emit("notification" if "id" not in item else "rpc",
                          direction=direction, method=safe)
                 if direction == "in" and rpc == "initialize":
@@ -121,7 +121,7 @@ class ProtocolDebugMiddleware:
             return message
 
         async def observed_send(message):
-            nonlocal status, streaming, session, opened, out_overflow
+            nonlocal status, streaming, session, opened, out_overflow, event_overflow
             await send(message)
             if message["type"] == "http.response.start":
                 status = message["status"]
@@ -134,6 +134,8 @@ class ProtocolDebugMiddleware:
             elif message["type"] == "http.response.body":
                 if not active():
                     outgoing.clear()
+                    event_data.clear()
+                    event_overflow = True
                     out_overflow = True
                     opened = False
                     return
@@ -142,13 +144,26 @@ class ProtocolDebugMiddleware:
                     opened = True
                 data = message.get("body", b"")
                 if streaming:
-                    # Bound inspection memory; recover at the next SSE line.
+                    # Assemble SSE data fields until the blank event delimiter.
+                    # Discard oversized or partially observed events.
                     for part in data.splitlines(keepends=True):
                         if not out_overflow:
                             out_overflow = not append(outgoing, part)
                         if part.endswith(b"\n"):
-                            if not out_overflow and outgoing.startswith(b"data:"):
-                                inspect(outgoing[5:].strip(), "out")
+                            if out_overflow:
+                                event_overflow = True
+                            else:
+                                line = bytes(outgoing).rstrip(b"\r\n")
+                                if not line:
+                                    if event_data and not event_overflow:
+                                        inspect(event_data, "out")
+                                    event_data.clear()
+                                    event_overflow = False
+                                elif line.startswith(b"data:") and not event_overflow:
+                                    field = line[5:]
+                                    if field.startswith(b" "):
+                                        field = field[1:]
+                                    event_overflow = not append(event_data, field + b"\n")
                             outgoing.clear()
                             out_overflow = False
                 elif not out_overflow:

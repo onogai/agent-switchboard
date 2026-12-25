@@ -15,7 +15,7 @@ class ProtocolDebugTests(unittest.TestCase):
                     "headers": [(b"content-type", b"text/event-stream" if streaming else b"application/json")]}
         body = {"type": "http.response.body", "body":
                 b'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n'
-                if streaming else b'{"result":{"secret":"PRIVATE_RESULT"}}'}
+                if streaming else b'{"jsonrpc":"2.0","id":1,"result":{"secret":"PRIVATE_RESULT"}}'}
         sent = []
 
         async def receive():
@@ -50,20 +50,21 @@ class ProtocolDebugTests(unittest.TestCase):
 
     def test_unknown_method_not_logged(self):
         with self.assertLogs("uvicorn.error", level="INFO") as logs:
-            self.run_request(True, rpc="tools/PRIVATE SECRET\n")
+            self.run_request(True, rpc="tools/PRIVATE_SECRET")
         output = "\n".join(logs.output)
         self.assertIn("method=other", output)
         self.assertNotIn("PRIVATE_SECRET", output)
 
-    def test_unknown_safe_method_logged(self):
+    def test_discovery_method_logged(self):
         with self.assertLogs("uvicorn.error", level="INFO") as logs:
-            self.run_request(True, rpc="custom/probe")
-        self.assertIn("method=custom/probe", "\n".join(logs.output))
+            self.run_request(True, rpc="server/discover")
+        self.assertIn("method=server/discover", "\n".join(logs.output))
 
     def test_json_result_not_logged(self):
         with self.assertLogs("uvicorn.error", level="INFO") as logs:
             self.run_request(True)
         self.assertNotIn("PRIVATE_RESULT", "\n".join(logs.output))
+        self.assertIn("outcome=result", "\n".join(logs.output))
 
     def test_enable_during_open_stream(self):
         enabled = False
@@ -83,7 +84,7 @@ class ProtocolDebugTests(unittest.TestCase):
             await transmit({"type": "http.response.body", "more_body": True,
                             "body": b": heartbeat\n\n"})
             await transmit({"type": "http.response.body", "more_body": True,
-                            "body": b'data: {"method":"notifications/tools/list_changed"}\n\n'})
+                            "body": b'data: {"method":\ndata: "notifications/tools/list_changed"}\n\n'})
             enabled = False
             await transmit({"type": "http.response.body",
                             "body": b'data: {"method":"notifications/resources/list_changed"}\n\n'})
